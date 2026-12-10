@@ -26,7 +26,7 @@ import (
 )
 
 // Version is the openroute version.
-const Version = "0.4.1"
+const Version = "0.4.2"
 
 // Stdout, Stderr and Stdin can be swapped in tests.
 var (
