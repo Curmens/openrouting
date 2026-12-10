@@ -146,6 +146,9 @@ func (a *app) commands() []*cobra.Command {
 		rememberCmd,
 		simple("knowledge", "print the knowledge block sent with briefs", cmdKnowledge),
 		simple("instructions", "print routing instructions for CLAUDE.md / AGENTS.md", cmdInstructions),
+		a.accountCommand(),
+		a.routeCommand(),
+		a.tuiCommand(),
 	}
 }
 
