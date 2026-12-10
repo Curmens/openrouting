@@ -78,8 +78,8 @@ func routeString(route []*ojson.Object) string {
 	parts := make([]string, 0, len(route))
 	for _, s := range route {
 		p := ojson.Str(s.Val("backend"))
-		if ojson.Truthy(s.Val("model")) {
-			p += "(" + ojson.Str(s.Val("model")) + ")"
+		if detail := runner.StepDetail(s); detail != "" {
+			p += "(" + detail + ")"
 		}
 		parts = append(parts, p)
 	}
@@ -338,18 +338,18 @@ func cmdRun(cwd string, a runArgs) (int, error) {
 			errf("unknown backend '%s' (known: %s)", *a.backend, strings.Join(backends.Keys(), ", "))
 			return runner.ExitUsage, nil
 		}
+		// Keep the agent and env of the kind's own step for this backend, if it has one.
 		step := ojson.NewObject()
+		for _, s := range routeOf(kind) {
+			if ojson.Str(s.Val("backend")) == *a.backend {
+				step = ojson.Clone(s).(*ojson.Object)
+				break
+			}
+		}
 		step.Set("backend", *a.backend)
-		var model any
+		model := step.Val("model")
 		if a.model != nil {
 			model = *a.model
-		} else {
-			for _, s := range routeOf(kind) {
-				if ojson.Str(s.Val("backend")) == *a.backend {
-					model = s.Val("model")
-					break
-				}
-			}
 		}
 		step.Set("model", model)
 		route = []*ojson.Object{step}

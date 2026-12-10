@@ -7,7 +7,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"openrouting/internal/config"
 )
+
+func TestOpencodeAuthErrorIsLimit(t *testing.T) {
+	o := config.Defaults().Obj("backends").Obj("opencode")
+	if got := limitHit(o, "Error: Incorrect API key provided."); got != "incorrect api key" {
+		t.Fatalf("got %q", got)
+	}
+}
 
 func fakeArgv(t *testing.T, mode string) []string {
 	p, err := filepath.Abs(filepath.Join("..", "..", "tests", "fake_backend.py"))

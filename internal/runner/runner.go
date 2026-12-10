@@ -69,7 +69,8 @@ func strList(v any) []string {
 }
 
 // BuildCommand returns the argv and the text for stdin (nil when the prompt goes in argv).
-func BuildCommand(backend *ojson.Object, model, mode, prompt, cwd string) ([]string, *string) {
+// A non-empty agent replaces the mode args with the backend's agent_args, if it has any.
+func BuildCommand(backend *ojson.Object, model, mode, prompt, cwd, agent string) ([]string, *string) {
 	var argv []string
 	for _, part := range strList(backend.Val("command")) {
 		switch part {
@@ -80,7 +81,14 @@ func BuildCommand(backend *ojson.Object, model, mode, prompt, cwd string) ([]str
 				}
 			}
 		case "{mode_args}":
-			argv = append(argv, strList(backend.Obj("modes").Val(mode))...)
+			if agentArgs := strList(backend.Val("agent_args")); agent != "" && len(agentArgs) > 0 {
+				// The named agent carries its own permissions, so it replaces the mode's args.
+				for _, a := range agentArgs {
+					argv = append(argv, strings.ReplaceAll(a, "{agent}", agent))
+				}
+			} else {
+				argv = append(argv, strList(backend.Obj("modes").Val(mode))...)
+			}
 		case "{prompt}":
 			argv = append(argv, prompt)
 		default:
@@ -528,12 +536,12 @@ func setEnv(env []string, key, value string) []string {
 }
 
 // RunBackend runs one backend and classifies the outcome.
-func RunBackend(name string, backend *ojson.Object, model *string, mode, prompt, cwd string, ttl int) Attempt {
+func RunBackend(name string, backend *ojson.Object, model *string, mode, prompt, cwd string, ttl int, agent string) Attempt {
 	m := ""
 	if model != nil {
 		m = *model
 	}
-	argv, stdin := BuildCommand(backend, m, mode, prompt, cwd)
+	argv, stdin := BuildCommand(backend, m, mode, prompt, cwd, agent)
 	if len(argv) == 0 {
 		return newAttempt(name, model, "missing", "'' not found on PATH")
 	}
@@ -610,6 +618,37 @@ func StepModel(step *ojson.Object) *string {
 	return &s
 }
 
+// StepDetail is "MODEL, agent NAME" for a route step; either part may be missing.
+func StepDetail(step *ojson.Object) string {
+	var parts []string
+	if ojson.Truthy(step.Val("model")) {
+		parts = append(parts, ojson.Str(step.Val("model")))
+	}
+	if ojson.Truthy(step.Val("agent")) {
+		parts = append(parts, "agent "+ojson.Str(step.Val("agent")))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// StepBackend is the step's backend, with the step's env (if any) merged over the backend's env.
+func StepBackend(cfg *ojson.Object, step *ojson.Object) *ojson.Object {
+	backend := cfg.Obj("backends").Obj(ojson.Str(step.Val("backend")))
+	extra := step.Obj("env")
+	if extra.Len() == 0 {
+		return backend
+	}
+	merged := ojson.Clone(backend).(*ojson.Object)
+	env := ojson.NewObject()
+	for _, k := range backend.Obj("env").Keys() {
+		env.Set(k, backend.Obj("env").Val(k))
+	}
+	for _, k := range extra.Keys() {
+		env.Set(k, extra.Val(k))
+	}
+	merged.Set("env", env)
+	return merged
+}
+
 // Run tries the route in order and returns the exit code and every attempt.
 func Run(cfg *ojson.Object, kindName, prompt, cwd string, route []*ojson.Object, ttl int, log func(string)) (int, []Attempt) {
 	if log == nil {
@@ -625,14 +664,18 @@ func Run(cfg *ojson.Object, kindName, prompt, cwd string, route []*ojson.Object,
 	}
 	for i, step := range route {
 		name := ojson.Str(step.Val("backend"))
-		backend := cfg.Obj("backends").Obj(name)
+		backend := StepBackend(cfg, step)
 		model := StepModel(step)
 		label := name
-		if model != nil && *model != "" {
-			label += " (" + *model + ")"
+		if detail := StepDetail(step); detail != "" {
+			label += " (" + detail + ")"
 		}
 		log(fmt.Sprintf("openroute: %s -> %s [%s]", kindName, label, mode))
-		a := RunBackend(name, backend, model, mode, prompt, cwd, ttl)
+		agent := ""
+		if ojson.Truthy(step.Val("agent")) {
+			agent = ojson.Str(step.Val("agent"))
+		}
+		a := RunBackend(name, backend, model, mode, prompt, cwd, ttl, agent)
 		attempts = append(attempts, a)
 		if a.Outcome != "missing" && a.Outcome != "unavailable" {
 			break

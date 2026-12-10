@@ -1,7 +1,9 @@
 """Stand-in agent CLI for tests. Behaviour comes from argv[1]:
 done | limit | authfail | nostatus | sleep | noread | orphan | json | jsonlist | longmention | echo-args
+(echo-args also prints the OR_TEST_* environment variables on an "ENV" line)
 """
 import json
+import os
 import sys
 import time
 
@@ -47,5 +49,6 @@ elif mode == "json":
                       "usage": {"input_tokens": 10, "output_tokens": 5}, "total_cost_usd": 0.01}))
 elif mode == "echo-args":
     print(json.dumps(sys.argv[2:]))
+    print("ENV", json.dumps({k: v for k, v in sorted(os.environ.items()) if k.startswith("OR_TEST_")}))
     print("STATUS: DONE")
     print("PROMPT-BYTES", len(prompt))

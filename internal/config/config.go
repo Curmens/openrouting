@@ -139,6 +139,19 @@ func Validate(cfg *ojson.Object) error {
 			if !ok || !backends.Has(bs) {
 				return &Error{fmt.Sprintf("kind '%s': unknown backend '%s'", name, ojson.Str(b))}
 			}
+			if agent, has := step.Get("agent"); has {
+				if s, isStr := agent.(string); !isStr || s == "" {
+					return &Error{fmt.Sprintf("kind '%s': a route step's agent must be a non-empty string", name)}
+				}
+				if !ojson.Truthy(backends.Obj(bs).Val("agent_args")) {
+					return &Error{fmt.Sprintf("kind '%s': backend '%s' has no agent_args, so its route step cannot set agent", name, bs)}
+				}
+			}
+			if env, has := step.Get("env"); has {
+				if _, isObj := env.(*ojson.Object); !isObj {
+					return &Error{fmt.Sprintf("kind '%s': a route step's env must be an object", name)}
+				}
+			}
 		}
 	}
 	for _, name := range backends.Keys() {

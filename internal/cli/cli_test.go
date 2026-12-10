@@ -168,6 +168,14 @@ func TestBriefReadModeRuleAndOrder(t *testing.T) {
 	}
 }
 
+func TestBriefNoAttributionRule(t *testing.T) {
+	for _, mode := range []string{"read", "write"} {
+		if !strings.Contains(brief.Assemble(goodBrief, mode, "", ""), "No attribution") {
+			t.Fatalf("no attribution rule in %s mode", mode)
+		}
+	}
+}
+
 func TestBriefStatus(t *testing.T) {
 	if s := brief.StatusOf("x\n**STATUS:** done"); s != "DONE" {
 		t.Fatalf("got %q", s)
@@ -275,14 +283,41 @@ func TestProjectOverride(t *testing.T) {
 func TestBuildCommand(t *testing.T) {
 	e := setup(t)
 	b := config.Defaults().Obj("backends")
-	argv, stdin := runner.BuildCommand(b.Obj("codex"), "", "read", "P", e.work)
+	argv, stdin := runner.BuildCommand(b.Obj("codex"), "", "read", "P", e.work, "")
 	want := []string{"codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-"}
 	if jsonOf(argv) != jsonOf(want) || stdin == nil || *stdin != "P" {
 		t.Fatalf("argv %v", argv)
 	}
-	argv, stdin = runner.BuildCommand(b.Obj("opencode"), "m1", "write", "P", e.work)
+	argv, stdin = runner.BuildCommand(b.Obj("opencode"), "m1", "write", "P", e.work, "")
 	if argv[len(argv)-1] != "P" || !strings.Contains(jsonOf(argv), `"m1"`) || stdin != nil {
 		t.Fatalf("argv %v", argv)
+	}
+	// A named agent replaces the mode's agent.
+	argv, _ = runner.BuildCommand(b.Obj("opencode"), "", "read", "P", e.work, "review")
+	if !strings.Contains(jsonOf(argv), `"--agent","review"`) || strings.Contains(jsonOf(argv), `"plan"`) {
+		t.Fatalf("argv %v", argv)
+	}
+}
+
+func TestRouteStepAgentAndEnvValidated(t *testing.T) {
+	e := setup(t)
+	e.writeGlobal(map[string]any{"kinds": map[string]any{"review": map[string]any{"route": []any{
+		map[string]any{"backend": "opencode", "agent": "review", "env": map[string]any{"X": "1"}}}}}})
+	if _, err := config.Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errS := e.cli(nil, "kinds"); code != 0 || !strings.Contains(out, "opencode(agent review)") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+	for _, step := range []map[string]any{
+		{"backend": "codex", "agent": "review"}, // codex has no agent_args
+		{"backend": "opencode", "agent": ""},
+		{"backend": "opencode", "env": "X=1"},
+	} {
+		e.writeGlobal(map[string]any{"kinds": map[string]any{"review": map[string]any{"route": []any{step}}}})
+		if _, err := config.Load(""); err == nil {
+			t.Fatalf("accepted %v", step)
+		}
 	}
 }
 
@@ -452,6 +487,30 @@ func TestModelAndModeArgs(t *testing.T) {
 	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "echo-args", "")})
 	code, out, errS := e.cli(str(goodBrief), "run", "code", "--model", "big")
 	if code != 0 || !strings.Contains(out, `["--model", "big", "rw"]`) {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+}
+
+func TestRouteStepAgentAndEnv(t *testing.T) {
+	e := setup(t)
+	b := fakeBackend(t, "echo-args", "")
+	b["agent_args"] = []any{"agent", "{agent}"}
+	b["env"] = map[string]any{"OR_TEST_BASE": "b", "OR_TEST_SHARED": "backend"}
+	e.writeGlobal(map[string]any{
+		"backends": map[string]any{"a": b},
+		"kinds": map[string]any{"code": map[string]any{"mode": "write", "graph": false, "route": []any{
+			map[string]any{"backend": "a", "agent": "reviewer", "env": map[string]any{"OR_TEST_SHARED": "step"}}}}},
+	})
+	code, out, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 || !strings.Contains(out, `["agent", "reviewer"]`) ||
+		!strings.Contains(out, `ENV {"OR_TEST_BASE": "b", "OR_TEST_SHARED": "step"}`) ||
+		!strings.Contains(errS, "a (agent reviewer) [write]") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+	// --backend keeps the agent and env of the kind's own step for that backend.
+	code, out, errS = e.cli(str(goodBrief), "run", "code", "--backend", "a", "--model", "m")
+	if code != 0 || !strings.Contains(out, `["--model", "m", "agent", "reviewer"]`) ||
+		!strings.Contains(out, `"OR_TEST_SHARED": "step"`) {
 		t.Fatalf("code %d\n%s\n%s", code, out, errS)
 	}
 }

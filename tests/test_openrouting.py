@@ -75,6 +75,10 @@ class BriefTests(unittest.TestCase):
         self.assertLess(p.index("## Brief"), p.index("## Code graph"))
         self.assertNotIn("read-only run", brief.assemble(GOOD_BRIEF, "write"))
 
+    def test_no_attribution_rule(self):
+        for mode in ("read", "write"):
+            self.assertIn("No attribution", brief.assemble(GOOD_BRIEF, mode))
+
     def test_status(self):
         self.assertEqual(brief.status_of("x\n**STATUS:** done"), "DONE")
         self.assertIsNone(brief.status_of("the status is fine"))
@@ -140,6 +144,28 @@ class ConfigTests(Base):
         self.assertEqual(argv[-1], "P")
         self.assertIn("m1", argv)
         self.assertIsNone(stdin)
+        # A named agent replaces the mode's agent.
+        argv, _ = runner.build_command(o, None, "read", "P", self.work, "review")
+        self.assertEqual(argv[argv.index("--agent") + 1], "review")
+        self.assertNotIn("plan", argv)
+
+    def test_opencode_auth_error_is_a_limit(self):
+        o = config.DEFAULT_CONFIG["backends"]["opencode"]
+        self.assertEqual(runner._limit_hit(o, "Error: Incorrect API key provided."), "incorrect api key")
+
+    def test_route_step_agent_and_env_are_validated(self):
+        self.write_global({"kinds": {"review": {"route": [
+            {"backend": "opencode", "agent": "review", "env": {"X": "1"}}]}}})
+        config.load()
+        code, out, err = self.cli("kinds")
+        self.assertEqual(code, 0, err)
+        self.assertIn("opencode(agent review)", out)
+        for step in ({"backend": "codex", "agent": "review"},  # codex has no agent_args
+                     {"backend": "opencode", "agent": ""},
+                     {"backend": "opencode", "env": "X=1"}):
+            self.write_global({"kinds": {"review": {"route": [step]}}})
+            with self.assertRaises(config.ConfigError, msg=str(step)):
+                config.load()
 
 
 class RunTests(Base):
@@ -338,6 +364,23 @@ class RunTests(Base):
         code, out, err = self.cli("run", "code", "--model", "big", stdin=GOOD_BRIEF)
         self.assertEqual(code, 0, err)
         self.assertIn('["--model", "big", "rw"]', out)
+
+    def test_route_step_agent_and_env(self):
+        b = fake_backend("echo-args")
+        b["agent_args"] = ["agent", "{agent}"]
+        b["env"] = {"OR_TEST_BASE": "b", "OR_TEST_SHARED": "backend"}
+        self.write_global({"backends": {"a": b}, "kinds": {"code": {"mode": "write", "graph": False, "route": [
+            {"backend": "a", "agent": "reviewer", "env": {"OR_TEST_SHARED": "step"}}]}}})
+        code, out, err = self.cli("run", "code", stdin=GOOD_BRIEF)
+        self.assertEqual(code, 0, err)
+        self.assertIn('["agent", "reviewer"]', out)
+        self.assertIn('ENV {"OR_TEST_BASE": "b", "OR_TEST_SHARED": "step"}', out)
+        self.assertIn("a (agent reviewer) [write]", err)
+        # --backend keeps the agent and env of the kind's own step for that backend.
+        code, out, err = self.cli("run", "code", "--backend", "a", "--model", "m", stdin=GOOD_BRIEF)
+        self.assertEqual(code, 0, err)
+        self.assertIn('["--model", "m", "agent", "reviewer"]', out)
+        self.assertIn('"OR_TEST_SHARED": "step"', out)
 
     def test_bad_brief_refused(self):
         self.setup_backends(a=fake_backend("done"))
