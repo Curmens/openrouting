@@ -225,6 +225,27 @@ func TestAddAccountWizard(t *testing.T) {
 	}
 }
 
+func TestAddAccountWizardProjectScope(t *testing.T) {
+	d, _, _ := start(t, "")
+	d.keys("2", "a")
+	d.keys("enter") // CLI: claude
+	d.typeText("claude-8")
+	d.keys("enter", "enter", "enter", "enter") // name; empty folder; no routes; no model
+	if v := d.view(); !strings.Contains(v, "Where should it be saved?") || !strings.Contains(v, "project config: only "+d.m.project.Name) {
+		t.Fatalf("scope question missing or unnamed:\n%s", v)
+	}
+	d.keys("down", "enter") // project
+	if d.m.form != nil || !strings.Contains(d.m.flash, "added claude-8") {
+		t.Fatalf("form open %v, flash %q", d.m.form != nil, d.m.flash)
+	}
+	if src := d.m.set.BackendSource("claude-8"); src != "project" {
+		t.Fatalf("claude-8 saved in %s config", src)
+	}
+	if readGlobal(t).Obj("backends").Has("claude-8") {
+		t.Fatal("claude-8 also written to the global config")
+	}
+}
+
 func TestWizardRefusesExistingName(t *testing.T) {
 	d, _, _ := start(t, "")
 	d.keys("2", "a", "enter")

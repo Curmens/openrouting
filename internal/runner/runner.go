@@ -36,6 +36,7 @@ const (
 	ExitNoStatus       = 3
 	ExitAllUnavailable = 4
 	ExitTimeout        = 124
+	ExitInterrupted    = 130
 )
 
 // EchoStdoutTo, when set, receives the live echo of a text-output backend's
@@ -190,7 +191,7 @@ func HandleSignals() {
 			p.kill()
 			p.close()
 		}
-		code := 130
+		code := ExitInterrupted
 		if sig != os.Interrupt {
 			code = 128 + signalNumber(sig)
 		}

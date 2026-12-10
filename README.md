@@ -96,8 +96,8 @@ keyboard-driven UI for the current project:
 - **Overview**: the project, the config files in effect, each kind's route and
   where it is set, which CLIs are installed and how many logins are signed in.
 - **Accounts**: every backend with its CLI, login folder and sign-in status.
-  `a` adds an account (a form asks for the CLI, name, login folder, routes and
-  model), `l` signs in (the CLI's own login runs in the terminal, then you come
+  `a` adds an account (a form asks for the CLI, name, login folder, routes,
+  model, and whether to save it globally or for this project only), `l` signs in (the CLI's own login runs in the terminal, then you come
   back), `t` sends a tiny read-only test brief, `d` removes one.
 - **Routes**: pick a kind and edit its steps: `J`/`K` reorder, `a` add, `m`
   change the model, `d` remove. `p` switches between the global config and the
@@ -267,8 +267,12 @@ openroute account test claude-2     # a tiny read-only brief; exit 0 when it ans
 openroute account list              # every backend, its login folder and sign-in status
 ```
 
-`account add` writes the backend and route steps described below (to the
-global config, or the project's with `--project`), creates the login folder
+`account add` writes the backend and route steps described below. In a
+terminal it asks whether to save the account in the global config (every
+project) or in this project's config only; `--global` or `--project` answer
+up front, and without a terminal it goes to the global config. An account
+saved for one project is only known there, so run its `login` and `test`
+from that project's folder (or with `-C`). It also creates the login folder
 (`--dir`, default `~/.NAME`) and, for Codex, sets it to keep the login in a
 file. `account remove NAME` takes the backend and its route steps out again;
 the login folder is left alone.
