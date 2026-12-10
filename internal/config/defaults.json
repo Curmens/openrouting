@@ -51,7 +51,9 @@
         "invalid api key",
         "failed to authenticate",
         "claude auth login",
-        "not logged in"
+        "not logged in",
+        "you've hit your",
+        "out of extra usage"
       ]
     },
     "codex": {

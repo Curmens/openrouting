@@ -210,6 +210,45 @@ backend's `env`. One opencode backend can then serve several kinds:
 }
 ```
 
+### Several accounts or subscriptions
+
+Give each account its own backend with `"extends"`. The backend starts from a
+copy of the one it names and merges its own keys over it (dicts merge, lists
+replace), so an account usually sets only `env`. A leading `~` in an `env`
+value means your home folder.
+
+Claude Code keeps each login in the folder named by `CLAUDE_CONFIG_DIR`
+(`~/.claude` when unset). Sign the second account in once:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
+```
+
+In PowerShell: `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-work"; claude auth login`.
+
+Then add the account as a backend and list it after the first one in each route:
+
+```json
+{
+  "backends": {
+    "claude-work": { "extends": "claude", "env": { "CLAUDE_CONFIG_DIR": "~/.claude-work" } }
+  },
+  "kinds": {
+    "code":  { "route": [{"backend": "claude", "model": "sonnet"}, {"backend": "claude-work", "model": "sonnet"}] },
+    "debug": { "route": [{"backend": "claude", "model": "sonnet"}, {"backend": "claude-work", "model": "sonnet"}] }
+  }
+}
+```
+
+When the first account hits its session or weekly limit, the run falls back to
+the next account. Each account is a separate backend, so `openroute stats`
+counts them separately, `doctor` lists them, and `--backend claude-work` picks
+one. Add as many as you have. To use them for one project only, put this in
+that project's `config.json` (`openroute project` shows where it is).
+
+A second `CLAUDE_CONFIG_DIR` also has its own settings, `CLAUDE.md` and
+plugins. openroute only needs the login.
+
 > **Codex flags are unverified.** The default `codex` entry
 > (`codex exec --skip-git-repo-check --sandbox read-only|workspace-write -m MODEL -`)
 > follows the Codex CLI docs but was not run here (codex wasn't installed).

@@ -111,10 +111,68 @@ func Load(projectConfig string) (*ojson.Object, error) {
 		}
 		cfg = DeepMerge(cfg, p)
 	}
+	if backends := cfg.Obj("backends"); backends != nil {
+		resolved, err := ResolveExtends(backends)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Set("backends", resolved)
+	}
 	if err := Validate(cfg); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// ResolveExtends builds each backend that has "extends": NAME from a copy of
+// backend NAME with its own keys merged over it. Runs after all config layers are merged.
+func ResolveExtends(backends *ojson.Object) (*ojson.Object, error) {
+	done := map[string]any{}
+	var resolve func(name string, chain []string) (any, error)
+	resolve = func(name string, chain []string) (any, error) {
+		if v, ok := done[name]; ok {
+			return v, nil
+		}
+		for _, c := range chain {
+			if c == name {
+				loop := append(append([]string(nil), chain...), name)
+				return nil, &Error{fmt.Sprintf("backend '%s': extends loop (%s)", chain[0], strings.Join(loop, " -> "))}
+			}
+		}
+		v := backends.Val(name)
+		b, isObj := v.(*ojson.Object)
+		var base any
+		if isObj {
+			base = b.Val("extends")
+		}
+		if base == nil {
+			done[name] = v
+			return v, nil
+		}
+		baseName, isStr := base.(string)
+		if !isStr {
+			return nil, &Error{fmt.Sprintf("backend '%s': extends must be a backend name", name)}
+		}
+		if backends.Obj(baseName) == nil {
+			return nil, &Error{fmt.Sprintf("backend '%s': extends unknown backend '%s'", name, baseName)}
+		}
+		parent, err := resolve(baseName, append(append([]string(nil), chain...), name))
+		if err != nil {
+			return nil, err
+		}
+		merged := DeepMerge(parent.(*ojson.Object), b)
+		done[name] = merged
+		return merged, nil
+	}
+	out := ojson.NewObject()
+	for _, name := range backends.Keys() {
+		v, err := resolve(name, nil)
+		if err != nil {
+			return nil, err
+		}
+		out.Set(name, v)
+	}
+	return out, nil
 }
 
 // Validate checks kinds and backends.

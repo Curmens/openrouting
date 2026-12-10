@@ -167,6 +167,35 @@ class ConfigTests(Base):
             with self.assertRaises(config.ConfigError, msg=str(step)):
                 config.load()
 
+    def test_claude_subscription_limits_are_limits(self):
+        c = config.DEFAULT_CONFIG["backends"]["claude"]
+        for msg in ("You've hit your session limit · resets 4pm",
+                    "You've hit your weekly limit · resets Dec 15",
+                    "You're out of extra usage · resets 4pm"):
+            self.assertIsNotNone(runner._limit_hit(c, msg), msg)
+
+    def test_backend_extends(self):
+        self.write_global({
+            "backends": {"claude-work": {"extends": "claude", "env": {"CLAUDE_CONFIG_DIR": "~/.claude-work"}}},
+            "kinds": {"review": {"route": [{"backend": "claude", "model": "opus"},
+                                           {"backend": "claude-work", "model": "opus"}]}},
+        })
+        cfg = config.load()
+        work, base = cfg["backends"]["claude-work"], cfg["backends"]["claude"]
+        self.assertEqual(work["command"], base["command"])
+        self.assertEqual(work["limit_patterns"], base["limit_patterns"])
+        self.assertEqual(work["env"], {"CLAUDE_CONFIG_DIR": "~/.claude-work"})
+        code, out, err = self.cli("kinds")
+        self.assertEqual(code, 0, err)
+        self.assertIn("claude(opus) -> claude-work(opus)", out)
+        for backends, msg in (({"x": {"extends": "nope"}}, "backend 'x': extends unknown backend 'nope'"),
+                              ({"x": {"extends": "y"}, "y": {"extends": "x"}}, "backend 'x': extends loop (x -> y -> x)"),
+                              ({"x": {"extends": 5}}, "backend 'x': extends must be a backend name")):
+            self.write_global({"backends": backends})
+            with self.assertRaises(config.ConfigError) as cm:
+                config.load()
+            self.assertIn(msg, str(cm.exception))
+
 
 class RunTests(Base):
     def setup_backends(self, **backends):
@@ -381,6 +410,25 @@ class RunTests(Base):
         self.assertEqual(code, 0, err)
         self.assertIn('["--model", "m", "agent", "reviewer"]', out)
         self.assertIn('"OR_TEST_SHARED": "step"', out)
+
+    def test_falls_back_to_second_account(self):
+        self.write_global({
+            "backends": {
+                "acct-a": fake_backend("limit"),
+                "acct-b": {"extends": "acct-a",
+                           "command": [sys.executable, FAKE, "echo-args", "{model_args}", "{mode_args}"],
+                           "env": {"OR_TEST_DIR": "~/.acct-b", "OR_TEST_PLAIN": "a~b"}},
+            },
+            "kinds": {"code": {"mode": "write", "graph": False,
+                               "route": [{"backend": "acct-a"}, {"backend": "acct-b"}]}},
+        })
+        code, out, err = self.cli("run", "code", stdin=GOOD_BRIEF)
+        self.assertEqual(code, 0, err)
+        self.assertIn("acct-a unavailable", err)
+        self.assertIn('ENV {"OR_TEST_DIR": "%s/.acct-b", "OR_TEST_PLAIN": "a~b"}' % Path.home(), out)
+        code, out, err = self.cli("stats")
+        self.assertEqual(code, 0, err)
+        self.assertIn("acct-b", out)
 
     def test_bad_brief_refused(self):
         self.setup_backends(a=fake_backend("done"))

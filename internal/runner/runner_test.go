@@ -18,6 +18,28 @@ func TestOpencodeAuthErrorIsLimit(t *testing.T) {
 	}
 }
 
+func TestClaudeSubscriptionLimitsAreLimits(t *testing.T) {
+	c := config.Defaults().Obj("backends").Obj("claude")
+	for _, msg := range []string{
+		"You've hit your session limit · resets 4pm",
+		"You've hit your weekly limit · resets Dec 15",
+		"You're out of extra usage · resets 4pm",
+	} {
+		if limitHit(c, msg) == "" {
+			t.Fatalf("not a limit: %q", msg)
+		}
+	}
+}
+
+func TestExpandHome(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for in, want := range map[string]string{"~": home, "~/.x": home + "/.x", "a~b": "a~b", "~user": "~user"} {
+		if got := ExpandHome(in); got != want {
+			t.Fatalf("ExpandHome(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func fakeArgv(t *testing.T, mode string) []string {
 	p, err := filepath.Abs(filepath.Join("..", "..", "tests", "fake_backend.py"))
 	if err != nil {
