@@ -420,6 +420,13 @@ def worktree_fingerprint(cwd: Path) -> str | None:
     return h.hexdigest()
 
 
+def expand_home(value: str) -> str:
+    """A leading ~ in an env value means the home folder (e.g. CLAUDE_CONFIG_DIR=~/.claude-work)."""
+    if value == "~" or value.startswith(("~/", "~\\")):
+        return str(Path.home()) + value[1:]
+    return value
+
+
 def step_detail(step: dict) -> str:
     """'MODEL, agent NAME' for a route step; either part may be missing."""
     parts = [step.get("model") or "", f"agent {step['agent']}" if step.get("agent") else ""]
@@ -448,7 +455,7 @@ def run_backend(name: str, backend: dict, model: str | None, mode: str, prompt: 
                               f"point backends.{name}.command at the real executable or use prompt_via \"stdin\"")
     env = dict(os.environ)
     env[DEPTH_ENV] = str(current_depth() + 1)
-    env.update({k: str(v) for k, v in backend.get("env", {}).items()})
+    env.update({k: expand_home(str(v)) for k, v in backend.get("env", {}).items()})
     echo = backend.get("output", "text") == "text"
     start = time.monotonic()
     try:

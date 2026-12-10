@@ -20,6 +20,9 @@ from typing import Any
 #   {cwd}         -> the project directory
 # A route step is {"backend": name} plus optional "model", "agent" (needs the
 # backend's agent_args) and "env" (merged over the backend's env).
+# A backend with "extends": NAME starts from a copy of backend NAME and merges
+# its own keys over it, e.g. a second Claude account that only sets
+# env.CLAUDE_CONFIG_DIR. A leading ~ in an env value means the home folder.
 DEFAULT_CONFIG: dict[str, Any] = {
     "limits": {
         # Size of the brief the caller writes (Task/Context/...); split work rather than raise it.
@@ -53,6 +56,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "usage limit", "rate limit", "limit reached", "overloaded",
                 "credit balance is too low", "please run /login", "invalid api key",
                 "failed to authenticate", "claude auth login", "not logged in",
+                # Claude Code 2.x: "You've hit your session limit · resets ...", also weekly/model limits.
+                "you've hit your", "out of extra usage",
             ],
         },
         "codex": {
@@ -162,8 +167,34 @@ def load(project_config: Path | None = None) -> dict:
     cfg = deep_merge(DEFAULT_CONFIG, read_json(global_config_path()))
     if project_config is not None:
         cfg = deep_merge(cfg, read_json(project_config))
+    cfg["backends"] = resolve_extends(cfg.get("backends", {}))
     validate(cfg)
     return cfg
+
+
+def resolve_extends(backends: dict) -> dict:
+    """Build each backend that has "extends": NAME from a copy of backend NAME
+    with its own keys merged over it. Runs after all config layers are merged."""
+    done: dict[str, Any] = {}
+
+    def resolve(name: str, chain: list[str]) -> Any:
+        if name in done:
+            return done[name]
+        if name in chain:
+            raise ConfigError(f"backend '{chain[0]}': extends loop ({' -> '.join(chain + [name])})")
+        b = backends[name]
+        base = b.get("extends") if isinstance(b, dict) else None
+        if base is None:
+            done[name] = b
+            return b
+        if not isinstance(base, str):
+            raise ConfigError(f"backend '{name}': extends must be a backend name")
+        if not isinstance(backends.get(base), dict):
+            raise ConfigError(f"backend '{name}': extends unknown backend '{base}'")
+        done[name] = deep_merge(resolve(base, chain + [name]), b)
+        return done[name]
+
+    return {name: resolve(name, []) for name in backends}
 
 
 def validate(cfg: dict) -> None:

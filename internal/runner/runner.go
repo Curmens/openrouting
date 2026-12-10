@@ -569,7 +569,7 @@ func RunBackend(name string, backend *ojson.Object, model *string, mode, prompt,
 	env := setEnv(os.Environ(), DepthEnv, strconv.Itoa(CurrentDepth()+1))
 	if extra := backend.Obj("env"); extra != nil {
 		for _, k := range extra.Keys() {
-			env = setEnv(env, k, ojson.Str(extra.Val(k)))
+			env = setEnv(env, k, ExpandHome(ojson.Str(extra.Val(k))))
 		}
 	}
 	output, has := backend.Get("output")
@@ -616,6 +616,17 @@ func StepModel(step *ojson.Object) *string {
 	}
 	s := ojson.Str(v)
 	return &s
+}
+
+// ExpandHome turns a leading ~ in an env value into the home folder
+// (e.g. CLAUDE_CONFIG_DIR=~/.claude-work).
+func ExpandHome(value string) string {
+	if value == "~" || strings.HasPrefix(value, "~/") || strings.HasPrefix(value, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home + value[1:]
+		}
+	}
+	return value
 }
 
 // StepDetail is "MODEL, agent NAME" for a route step; either part may be missing.

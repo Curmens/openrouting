@@ -321,6 +321,43 @@ func TestRouteStepAgentAndEnvValidated(t *testing.T) {
 	}
 }
 
+func TestBackendExtends(t *testing.T) {
+	e := setup(t)
+	e.writeGlobal(map[string]any{
+		"backends": map[string]any{"claude-work": map[string]any{
+			"extends": "claude", "env": map[string]any{"CLAUDE_CONFIG_DIR": "~/.claude-work"}}},
+		"kinds": map[string]any{"review": map[string]any{"route": []any{
+			map[string]any{"backend": "claude", "model": "opus"},
+			map[string]any{"backend": "claude-work", "model": "opus"}}}},
+	})
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, base := cfg.Obj("backends").Obj("claude-work"), cfg.Obj("backends").Obj("claude")
+	if jsonOf(work.Val("command")) != jsonOf(base.Val("command")) ||
+		jsonOf(work.Val("limit_patterns")) != jsonOf(base.Val("limit_patterns")) ||
+		work.Obj("env").Str("CLAUDE_CONFIG_DIR") != "~/.claude-work" {
+		t.Fatalf("claude-work not built from claude: %v", work.Keys())
+	}
+	if code, out, errS := e.cli(nil, "kinds"); code != 0 || !strings.Contains(out, "claude(opus) -> claude-work(opus)") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+	for _, c := range []struct {
+		backends map[string]any
+		msg      string
+	}{
+		{map[string]any{"x": map[string]any{"extends": "nope"}}, "backend 'x': extends unknown backend 'nope'"},
+		{map[string]any{"x": map[string]any{"extends": "y"}, "y": map[string]any{"extends": "x"}}, "backend 'x': extends loop (x -> y -> x)"},
+		{map[string]any{"x": map[string]any{"extends": 5}}, "backend 'x': extends must be a backend name"},
+	} {
+		e.writeGlobal(map[string]any{"backends": c.backends})
+		if _, err := config.Load(""); err == nil || !strings.Contains(err.Error(), c.msg) {
+			t.Fatalf("want %q, got %v", c.msg, err)
+		}
+	}
+}
+
 // ------------------------------------------------------------------ run
 
 func TestRunDone(t *testing.T) {
@@ -511,6 +548,31 @@ func TestRouteStepAgentAndEnv(t *testing.T) {
 	code, out, errS = e.cli(str(goodBrief), "run", "code", "--backend", "a", "--model", "m")
 	if code != 0 || !strings.Contains(out, `["--model", "m", "agent", "reviewer"]`) ||
 		!strings.Contains(out, `"OR_TEST_SHARED": "step"`) {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+}
+
+func TestFallsBackToSecondAccount(t *testing.T) {
+	e := setup(t)
+	e.writeGlobal(map[string]any{
+		"backends": map[string]any{
+			"acct-a": fakeBackend(t, "limit", ""),
+			"acct-b": map[string]any{
+				"extends": "acct-a",
+				"command": []any{python(), fakePath(t), "echo-args", "{model_args}", "{mode_args}"},
+				"env":     map[string]any{"OR_TEST_DIR": "~/.acct-b", "OR_TEST_PLAIN": "a~b"},
+			},
+		},
+		"kinds": map[string]any{"code": map[string]any{"mode": "write", "graph": false, "route": []any{
+			map[string]any{"backend": "acct-a"}, map[string]any{"backend": "acct-b"}}}},
+	})
+	home, _ := os.UserHomeDir()
+	code, out, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 || !strings.Contains(errS, "acct-a unavailable") ||
+		!strings.Contains(out, `ENV {"OR_TEST_DIR": "`+home+`/.acct-b", "OR_TEST_PLAIN": "a~b"}`) {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+	if code, out, errS := e.cli(nil, "stats"); code != 0 || !strings.Contains(out, "acct-b") {
 		t.Fatalf("code %d\n%s\n%s", code, out, errS)
 	}
 }
