@@ -84,8 +84,28 @@ openroute doctor    # checks config, backends on PATH, routes, graphify
 openroute kinds     # shows which backend each kind of task goes to
 ```
 
-`doctor` exits 1 when a backend used by a route is not installed. Logins and
-quota are only discovered when a run starts.
+`doctor` exits 1 when a backend used by a route is not installed. Quota is
+only discovered when a run starts; `openroute account list` shows which
+logins are signed in.
+
+## Interactive UI
+
+In a terminal, `openroute` with no command (or `openroute tui`) opens a
+keyboard-driven UI for the current project:
+
+- **Overview**: the project, the config files in effect, each kind's route and
+  where it is set, which CLIs are installed and how many logins are signed in.
+- **Accounts**: every backend with its CLI, login folder and sign-in status.
+  `a` adds an account (a form asks for the CLI, name, login folder, routes and
+  model), `l` signs in (the CLI's own login runs in the terminal, then you come
+  back), `t` sends a tiny read-only test brief, `d` removes one.
+- **Routes**: pick a kind and edit its steps: `J`/`K` reorder, `a` add, `m`
+  change the model, `d` remove. `p` switches between the global config and the
+  project's; `w` saves after checking that the result loads, `u` discards.
+- **Help**: the keys, and the matching commands.
+
+When stdin or stdout is not a terminal (scripts, agents), `openroute` alone
+still prints a usage error and exits 2, and `openroute run` is unchanged.
 
 ## Running a task
 
@@ -163,6 +183,24 @@ by key; lists (routes, commands) replace. Keys starting with `$` are comments.
 `OPENROUTING_HOME` moves the home folder. `openroute config` prints the merged
 result for the current project.
 
+Routes can be changed from the command line (or the UI) instead of by hand. A
+step is `BACKEND` or `BACKEND:MODEL`; `--project` writes the project's config,
+whose route then replaces the global one for that kind:
+
+```sh
+openroute route show                      # each kind's route and where it is set
+openroute route set code codex claude:sonnet
+openroute route add review claude-2:opus --at 2
+openroute route move review codex 1
+openroute route remove review claude-2
+openroute route reset review --project    # back to the global route
+```
+
+Every change is checked before it is written: if the result would not load
+(an unknown backend, an empty route), nothing is saved. The old file is kept
+as `config.json.bak-<time>` (the newest five), and the new file is written with
+two-space indents, keeping key order and `$` comments.
+
 Example: Claude Max for design and debugging, ChatGPT/Codex for the bulk of
 coding and reviews, opencode as last resort:
 
@@ -220,7 +258,22 @@ backend's `env`. One opencode backend can then serve several kinds:
 
 ### Several accounts or subscriptions
 
-Give each account its own backend with `"extends"`. The backend starts from a
+The quick way, for Claude Code and Codex:
+
+```sh
+openroute account add claude claude-2 --kinds review,architect --model opus
+openroute account login claude-2    # runs `claude auth login` with CLAUDE_CONFIG_DIR=~/.claude-2
+openroute account test claude-2     # a tiny read-only brief; exit 0 when it answers
+openroute account list              # every backend, its login folder and sign-in status
+```
+
+`account add` writes the backend and route steps described below (to the
+global config, or the project's with `--project`), creates the login folder
+(`--dir`, default `~/.NAME`) and, for Codex, sets it to keep the login in a
+file. `account remove NAME` takes the backend and its route steps out again;
+the login folder is left alone.
+
+Under the hood, each account is its own backend with `"extends"`. The backend starts from a
 copy of the one it names and merges its own keys over it (dicts merge, lists
 replace), so an account usually sets only `env`, pointing the CLI at that
 account's login. A leading `~` in an `env` value means your home folder.
@@ -266,7 +319,7 @@ plugins. openroute only needs the login.
 Codex keeps its config and login in `CODEX_HOME`. Its
 `cli_auth_credentials_store` setting can instead put the login in the OS
 keyring, which every folder shares, so set each extra account's folder to
-`file` before signing in:
+`file` before signing in (`openroute account add codex ...` does this for you):
 
 ```sh
 mkdir -p ~/.codex-2

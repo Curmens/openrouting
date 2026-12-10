@@ -62,6 +62,7 @@ func (a *app) root() *cobra.Command {
 		Use:   "openroute",
 		Short: "Route coding tasks to the agent CLIs you subscribe to (claude, codex, opencode, ...)",
 		Long: "openroute: route coding tasks to the agent CLIs you subscribe to (claude, codex, opencode, ...).\n\n" +
+			"In a terminal, `openroute` with no command opens the interactive UI (also `openroute tui`).\n" +
 			"Flags can also be set with environment variables: OPENROUTE_CWD for --cwd, OPENROUTE_TTL for run --ttl.",
 		Version:       Version,
 		SilenceErrors: true,
@@ -71,7 +72,10 @@ func (a *app) root() *cobra.Command {
 			if len(args) > 0 {
 				return fmt.Errorf("unknown command %q for \"openroute\"", args[0])
 			}
-			return errors.New("a command is required")
+			if isTerminal() {
+				return a.do(func() (int, error) { return runTUI(a.cwd()) })
+			}
+			return errors.New("a command is required (in a terminal, `openroute` alone opens the interactive UI)")
 		},
 	}
 	root.SetVersionTemplate("openroute {{.Version}}\n")

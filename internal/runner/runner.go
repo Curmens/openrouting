@@ -38,6 +38,10 @@ const (
 	ExitTimeout        = 124
 )
 
+// EchoStdoutTo, when set, receives the live echo of a text-output backend's
+// stdout instead of os.Stdout (e.g. os.Stderr, to keep stdout for JSON).
+var EchoStdoutTo io.Writer
+
 // Attempt is one backend run.
 type Attempt struct {
 	Backend string
@@ -329,6 +333,9 @@ func execute(argv []string, stdin *string, cwd string, ttl int, env []string, ec
 	var echoOut io.Writer
 	if echo {
 		echoOut = os.Stdout
+		if EchoStdoutTo != nil {
+			echoOut = EchoStdoutTo
+		}
 	}
 	go pump(outR, &out, echoOut, &wg)
 	go pump(errR, &errs, os.Stderr, &wg)

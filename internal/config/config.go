@@ -103,13 +103,23 @@ func Load(projectConfig string) (*ojson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := DeepMerge(Defaults(), g)
+	layers := []*ojson.Object{g}
 	if projectConfig != "" {
 		p, err := ReadJSON(projectConfig)
 		if err != nil {
 			return nil, err
 		}
-		cfg = DeepMerge(cfg, p)
+		layers = append(layers, p)
+	}
+	return Build(layers...)
+}
+
+// Build merges the defaults and the given layers (global first, then project),
+// resolves "extends" and validates: the effective config, as Load makes it.
+func Build(layers ...*ojson.Object) (*ojson.Object, error) {
+	cfg := Defaults()
+	for _, l := range layers {
+		cfg = DeepMerge(cfg, l)
 	}
 	if backends := cfg.Obj("backends"); backends != nil {
 		resolved, err := ResolveExtends(backends)

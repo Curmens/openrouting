@@ -48,6 +48,24 @@ func (o *Object) Set(key string, value any) {
 	o.m[key] = value
 }
 
+// Delete removes key and reports whether it was there.
+func (o *Object) Delete(key string) bool {
+	if o == nil {
+		return false
+	}
+	if _, ok := o.m[key]; !ok {
+		return false
+	}
+	delete(o.m, key)
+	for i, k := range o.keys {
+		if k == key {
+			o.keys = append(o.keys[:i:i], o.keys[i+1:]...)
+			break
+		}
+	}
+	return true
+}
+
 // SetDefault sets key only if it is absent.
 func (o *Object) SetDefault(key string, value any) {
 	if _, ok := o.m[key]; !ok {
