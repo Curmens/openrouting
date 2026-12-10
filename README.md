@@ -7,14 +7,75 @@ quota. Every run gets the same guard rails: a size-limited brief, a TTL, a
 required `STATUS:` report, a run ledger, optional graphify code-graph context,
 and **per-project knowledge** so notes about one repo never leak into another.
 
-Python 3.10+, standard library only, Windows / macOS / Linux.
+Two implementations with identical behaviour and on-disk files: a single Go
+binary (no dependencies) and a Python 3.10+ package (standard library only).
+Both run on Windows, macOS and Linux; pick one.
 
 ## Install
 
+You also need at least one agent CLI on your PATH and signed in:
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code),
+[Codex](https://github.com/openai/codex) or [opencode](https://opencode.ai).
+
+### Prebuilt binary (recommended)
+
+Download from the [latest release](https://github.com/Curmens/openrouting/releases/latest).
+Builds exist for Windows, Linux and macOS on x64 and ARM64; `SHA256SUMS.txt`
+lists the checksums.
+
+**Windows** (PowerShell; installs for your user, no admin needed):
+
 ```powershell
-pip install -e .
+$dir = "$env:LOCALAPPDATA\Programs\openroute"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Invoke-WebRequest https://github.com/Curmens/openrouting/releases/latest/download/openroute-windows-amd64.exe -OutFile "$dir\openroute.exe"
+[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+```
+
+Open a new terminal so the PATH change takes effect. On an ARM PC use
+`openroute-windows-arm64.exe`.
+
+**macOS and Linux:**
+
+```sh
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m); case "$arch" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; esac
+curl -fsSL -o openroute "https://github.com/Curmens/openrouting/releases/latest/download/openroute-$os-$arch"
+chmod +x openroute
+sudo mv openroute /usr/local/bin/
+```
+
+### From source with Go
+
+Go 1.27 or later:
+
+```sh
+git clone https://github.com/Curmens/openrouting.git
+cd openrouting
+go build -o openroute ./cmd/openroute    # openroute.exe on Windows
+```
+
+Then move the binary onto your PATH. (`go install github.com/...` does not work
+yet, because the module is named `openrouting` rather than by its GitHub path.)
+
+### With pip
+
+Python 3.10 or later:
+
+```sh
+pip install git+https://github.com/Curmens/openrouting.git
+```
+
+For development, clone the repo and run `pip install -e .` inside it.
+
+### First run
+
+From inside a project you want to route tasks for:
+
+```powershell
 openroute init      # writes ~/.openrouting/config.json and registers this project
 openroute doctor    # checks config, backends on PATH, routes, graphify
+openroute kinds     # shows which backend each kind of task goes to
 ```
 
 `doctor` exits 1 when a backend used by a route is not installed. Logins and
@@ -193,7 +254,8 @@ openroute instructions  # text to paste into CLAUDE.md / AGENTS.md telling an ag
 ## Tests
 
 ```powershell
-python -m unittest discover -s tests -t .
+python -m unittest discover -s tests -t .   # Python version
+go test ./...                               # Go version (needs Python for the fake backend)
 ```
 
 The tests use a fake backend script, so no real CLI or quota is needed.
