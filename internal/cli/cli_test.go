@@ -91,6 +91,11 @@ func (e *env) setupBackends(names []string, backends map[string]any) {
 
 // cli runs openroute -C work argv..., feeding stdin (nil: a terminal-like empty stdin).
 func (e *env) cli(stdin *string, argv ...string) (int, string, string) {
+	return e.cliRaw(stdin, append([]string{"-C", e.work}, argv...)...)
+}
+
+// cliRaw runs openroute argv... without adding -C.
+func (e *env) cliRaw(stdin *string, argv ...string) (int, string, string) {
 	dir := e.t.TempDir()
 	outF, _ := os.Create(filepath.Join(dir, "out"))
 	errF, _ := os.Create(filepath.Join(dir, "err"))
@@ -104,7 +109,7 @@ func (e *env) cli(stdin *string, argv ...string) (int, string, string) {
 	oldOut, oldErr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = outF, errF
 	Stdout, Stderr, Stdin = outF, errF, inF
-	code := Main(append([]string{"-C", e.work}, argv...))
+	code := Main(argv)
 	os.Stdout, os.Stderr = oldOut, oldErr
 	Stdout, Stderr, Stdin = os.Stdout, os.Stderr, os.Stdin
 	outF.Close()
@@ -617,16 +622,63 @@ func TestMiscCommands(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	e := setup(t)
-	for _, argv := range [][]string{{}, {"nope"}, {"run"}, {"project", "bogus"}, {"run", "code", "--ttl", "x"}, {"kinds", "--bogus"}} {
-		if code, _, _ := e.cli(nil, argv...); code != 2 {
-			t.Errorf("%v: code %d", argv, code)
+	for _, argv := range [][]string{
+		{}, {"nope"}, {"run"}, {"run", "code", "a", "b"}, {"project", "bogus"}, {"run", "code", "--ttl", "x"},
+		{"kinds", "--bogus"}, {"kinds", "extra"}, {"remember"}, {"init", "x"},
+		{"config", "--def"}, // abbreviated long options are not accepted
+	} {
+		if code, _, errS := e.cli(nil, argv...); code != 2 || !strings.Contains(errS, "--help' for usage") {
+			t.Errorf("%v: code %d\n%s", argv, code, errS)
 		}
 	}
 	if code, out, _ := e.cli(nil, "--version"); code != 0 || strings.TrimSpace(out) != "openroute "+Version {
 		t.Fatalf("version: %q", out)
 	}
-	if code, _, _ := e.cli(nil, "config", "--def"); code != 0 {
-		t.Fatal("prefix abbreviation rejected")
+	if code, _, _ := e.cli(nil, "config", "--defaults"); code != 0 {
+		t.Fatal("config --defaults failed")
+	}
+}
+
+func TestHelpAndCompletion(t *testing.T) {
+	e := setup(t)
+	code, out, errS := e.cli(nil, "--help")
+	for _, c := range []string{"init", "doctor", "kinds", "config", "run", "stats", "project", "remember", "knowledge", "instructions", "completion"} {
+		if code != 0 || !strings.Contains(out, "  "+c+" ") {
+			t.Fatalf("help lacks %q (code %d)\n%s\n%s", c, code, out, errS)
+		}
+	}
+	if code, out, _ := e.cli(nil, "run", "--help"); code != 0 || !strings.Contains(out, "124 time limit") {
+		t.Fatalf("run help: code %d\n%s", code, out)
+	}
+	if code, out, _ := e.cli(nil, "completion", "zsh"); code != 0 || !strings.Contains(out, "#compdef openroute") {
+		t.Fatalf("completion: code %d\n%.200s", code, out)
+	}
+}
+
+func TestFlagsFromEnvironment(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "sleep", "")})
+	// OPENROUTE_CWD stands in for -C, and -C may also come after the command.
+	t.Setenv("OPENROUTE_CWD", e.work)
+	_, want, _ := e.cli(nil, "project", "path")
+	if code, out, errS := e.cliRaw(nil, "project", "path"); code != 0 || out != want {
+		t.Fatalf("OPENROUTE_CWD: code %d %q want %q\n%s", code, out, want, errS)
+	}
+	t.Setenv("OPENROUTE_CWD", "")
+	if code, out, _ := e.cliRaw(nil, "project", "path", "-C", e.work); code != 0 || out != want {
+		t.Fatalf("-C after the command: code %d %q", code, out)
+	}
+	// OPENROUTE_TTL sets run --ttl; the flag wins; a bad value is a usage error.
+	t.Setenv("OPENROUTE_TTL", "2")
+	if code, _, _ := e.cli(str(goodBrief), "run", "code"); code != runner.ExitTimeout {
+		t.Fatalf("OPENROUTE_TTL: code %d", code)
+	}
+	t.Setenv("OPENROUTE_TTL", "soon")
+	if code, _, errS := e.cli(str(goodBrief), "run", "code"); code != runner.ExitUsage || !strings.Contains(errS, "OPENROUTE_TTL") {
+		t.Fatalf("bad OPENROUTE_TTL: code %d\n%s", code, errS)
+	}
+	if code, _, _ := e.cli(str(goodBrief), "run", "code", "--ttl", "2"); code != runner.ExitTimeout {
+		t.Fatalf("--ttl over a bad OPENROUTE_TTL: code %d", code)
 	}
 }
 
