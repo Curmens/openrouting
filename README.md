@@ -214,40 +214,118 @@ backend's `env`. One opencode backend can then serve several kinds:
 
 Give each account its own backend with `"extends"`. The backend starts from a
 copy of the one it names and merges its own keys over it (dicts merge, lists
-replace), so an account usually sets only `env`. A leading `~` in an `env`
-value means your home folder.
+replace), so an account usually sets only `env`, pointing the CLI at that
+account's login. A leading `~` in an `env` value means your home folder.
 
-Claude Code keeps each login in the folder named by `CLAUDE_CONFIG_DIR`
-(`~/.claude` when unset). Sign the second account in once:
+List the accounts in order in a route. When one hits its usage limit, the run
+falls back to the next. Each account is a separate backend, so `openroute stats`
+counts them separately, `doctor` lists them, and `--backend NAME` picks one.
+Add as many as you have. To use them for one project only, put them in that
+project's `config.json` (`openroute project` shows where it is).
+
+| CLI | Where it keeps the login | Several accounts |
+|---|---|---|
+| Claude Code | the folder in `CLAUDE_CONFIG_DIR` (default `~/.claude`) | Yes, one folder per account |
+| Codex | the folder in `CODEX_HOME` (default `~/.codex`) | Yes, one folder per account, with file credential storage |
+| Antigravity (`agy`) | the OS keyring | Subscriptions: one at a time. Gemini API keys: several |
+
+#### Claude Code
+
+Sign each extra account in once, in its own folder:
 
 ```sh
-CLAUDE_CONFIG_DIR=~/.claude-work claude auth login
+CLAUDE_CONFIG_DIR=~/.claude-2 claude auth login
 ```
 
-In PowerShell: `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-work"; claude auth login`.
-
-Then add the account as a backend and list it after the first one in each route:
+In PowerShell: `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-2"; claude auth login`.
 
 ```json
 {
   "backends": {
-    "claude-work": { "extends": "claude", "env": { "CLAUDE_CONFIG_DIR": "~/.claude-work" } }
+    "claude-2": { "extends": "claude", "env": { "CLAUDE_CONFIG_DIR": "~/.claude-2" } }
   },
   "kinds": {
-    "code":  { "route": [{"backend": "claude", "model": "sonnet"}, {"backend": "claude-work", "model": "sonnet"}] },
-    "debug": { "route": [{"backend": "claude", "model": "sonnet"}, {"backend": "claude-work", "model": "sonnet"}] }
+    "code": { "route": [{"backend": "claude", "model": "sonnet"}, {"backend": "claude-2", "model": "sonnet"}] }
   }
 }
 ```
 
-When the first account hits its session or weekly limit, the run falls back to
-the next account. Each account is a separate backend, so `openroute stats`
-counts them separately, `doctor` lists them, and `--backend claude-work` picks
-one. Add as many as you have. To use them for one project only, put this in
-that project's `config.json` (`openroute project` shows where it is).
-
 A second `CLAUDE_CONFIG_DIR` also has its own settings, `CLAUDE.md` and
 plugins. openroute only needs the login.
+
+#### Codex
+
+Codex keeps its config and login in `CODEX_HOME`. Its
+`cli_auth_credentials_store` setting can instead put the login in the OS
+keyring, which every folder shares, so set each extra account's folder to
+`file` before signing in:
+
+```sh
+mkdir -p ~/.codex-2
+echo 'cli_auth_credentials_store = "file"' >> ~/.codex-2/config.toml
+CODEX_HOME=~/.codex-2 codex login
+```
+
+In PowerShell, create `$HOME\.codex-2\config.toml` with the same line, then
+run `$env:CODEX_HOME = "$HOME\.codex-2"; codex login`. The new folder starts
+empty: copy over any other settings from `~/.codex/config.toml` that you need.
+
+```json
+{
+  "backends": {
+    "codex-2": { "extends": "codex", "env": { "CODEX_HOME": "~/.codex-2" } }
+  },
+  "kinds": {
+    "code": { "route": [{"backend": "codex"}, {"backend": "codex-2"}] }
+  }
+}
+```
+
+#### Antigravity
+
+openroute has no built-in Antigravity backend, so add one. It uses the CLI's
+headless mode (`agy -p`). Like the Codex entry, it hasn't been run here, so
+try a small read-only run first. Google's docs don't promise that `plan` mode
+never edits files.
+
+```json
+{
+  "backends": {
+    "antigravity": {
+      "description": "Antigravity CLI (agy)",
+      "command": ["agy", "{model_args}", "{mode_args}", "-p", "{prompt}"],
+      "model_args": ["--model", "{model}"],
+      "modes": { "read": ["--mode", "plan"], "write": ["--mode", "auto"] },
+      "prompt_via": "arg",
+      "output": "text",
+      "limit_patterns": ["authentication required", "quota", "rate limit", "resource_exhausted"]
+    }
+  }
+}
+```
+
+`agy` keeps its subscription login in the OS keyring and has no setting or
+environment variable to use a different one. So openroute can use only one
+Antigravity subscription at a time: signing in to another account replaces the
+login for every run on the machine.
+
+Several Gemini API keys do work. With `"modelProvider": "gemini"` in
+`~/.gemini/antigravity-cli/settings.json`, `agy` reads `GEMINI_API_KEY` from
+its environment, so each backend can carry its own key. Add the first key to
+the `antigravity` backend above, and one backend for each extra key:
+
+```json
+{
+  "backends": {
+    "antigravity":   { "env": { "GEMINI_API_KEY": "<first key>" } },
+    "antigravity-2": { "extends": "antigravity", "env": { "GEMINI_API_KEY": "<second key>" } }
+  }
+}
+```
+
+That setting switches every `agy` run on the machine from the subscription to
+API keys, which are billed per use. The keys are stored in plain text in
+openroute's `config.json`, so keep that file private.
 
 > **Codex flags are unverified.** The default `codex` entry
 > (`codex exec --skip-git-repo-check --sandbox read-only|workspace-write -m MODEL -`)
