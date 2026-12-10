@@ -7,9 +7,9 @@ quota. Every run gets the same guard rails: a size-limited brief, a TTL, a
 required `STATUS:` report, a run ledger, optional graphify code-graph context,
 and **per-project knowledge** so notes about one repo never leak into another.
 
-Two implementations with identical behaviour and on-disk files: a single Go
-binary (no dependencies) and a Python 3.10+ package (standard library only).
-Both run on Windows, macOS and Linux; pick one.
+openroute is a single Go binary for Windows, macOS and Linux. A Python 3.10+
+version also exists; it is frozen at 0.3.x and gets no new features, but it
+reads and writes the same config, knowledge and run-log files.
 
 ## Install
 
@@ -58,15 +58,21 @@ go build -o openroute ./cmd/openroute    # openroute.exe on Windows
 Then move the binary onto your PATH. (`go install github.com/...` does not work
 yet, because the module is named `openrouting` rather than by its GitHub path.)
 
-### With pip
+### With pip (frozen at 0.3.x)
 
-Python 3.10 or later:
+The Python version has the features of 0.3.0 and no later ones. Python 3.10 or later:
 
 ```sh
-pip install git+https://github.com/Curmens/openrouting.git
+pip install git+https://github.com/Curmens/openrouting.git@v0.3.0
 ```
 
-For development, clone the repo and run `pip install -e .` inside it.
+### Shell completion
+
+```sh
+openroute completion zsh > "${fpath[1]}/_openroute"   # zsh; also bash, fish, powershell
+```
+
+`openroute completion --help` shows how to load it for each shell.
 
 ### First run
 
@@ -102,7 +108,9 @@ openroute run code brief.txt --backend claude --model opus   # bypass the route
 ```
 
 Other flags: `--ttl SECONDS`, `--no-knowledge`, `--no-graph`, `-C DIR` (act on
-another project directory).
+another project directory). `OPENROUTE_TTL` and `OPENROUTE_CWD` set defaults
+for `--ttl` and `-C`; a flag on the command line wins. `openroute run --help`
+lists everything.
 
 ### Kinds and fallback
 
@@ -384,8 +392,8 @@ openroute instructions  # text to paste into CLAUDE.md / AGENTS.md telling an ag
 ## Tests
 
 ```powershell
-python -m unittest discover -s tests -t .   # Python version
-go test ./...                               # Go version (needs Python for the fake backend)
+go test ./...                               # needs Python for the fake backend
+python -m unittest discover -s tests -t .   # frozen Python version
 ```
 
 The tests use a fake backend script, so no real CLI or quota is needed.
