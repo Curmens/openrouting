@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"openrouting/internal/config"
+	"openrouting/internal/projects"
 )
 
 var fakeCLIs = map[string]string{
@@ -185,5 +186,58 @@ func TestRouteCommands(t *testing.T) {
 	}
 	if m, _ := filepath.Glob(config.GlobalPath() + ".bak-*"); len(m) == 0 {
 		t.Fatal("no backup of the global config")
+	}
+}
+
+// A route that names a missing backend makes the config fail to load;
+// adding that account must still work, since it is the repair.
+func TestAccountAddRepairsConfig(t *testing.T) {
+	e := setup(t)
+	isolate(t)
+	p, _ := projects.Resolve(e.work, true)
+	write := func(route string) {
+		os.WriteFile(p.ConfigPath(), []byte(`{"kinds": {"review": {"route": [`+route+`]}}}`), 0o644)
+	}
+	write(`{"backend": "claude"}, {"backend": "codex-2"}`)
+	if code, _, errS := e.cli(nil, "kinds"); code != 2 || !strings.Contains(errS, "unknown backend 'codex-2'") {
+		t.Fatalf("broken config: %d %s", code, errS)
+	}
+	code, out, errS := e.cli(nil, "account", "add", "codex", "codex-2", "--kinds", "all")
+	if code != 0 {
+		t.Fatalf("add: %d\n%s%s", code, out, errS)
+	}
+	if code, out, errS := e.cli(nil, "route", "show", "review"); code != 0 || !strings.Contains(out, "project  claude -> codex-2") {
+		t.Fatalf("after add: %d\n%s%s", code, out, errS)
+	}
+
+	// An add that leaves another problem in place is refused and writes nothing.
+	write(`{"backend": "codex-3"}, {"backend": "zzz"}`)
+	before, _ := os.ReadFile(config.GlobalPath())
+	code, _, errS = e.cli(nil, "account", "add", "codex", "codex-3")
+	if code != 2 || !strings.Contains(errS, "not saved") || !strings.Contains(errS, "unknown backend 'zzz'") {
+		t.Fatalf("partial repair: %d %s", code, errS)
+	}
+	if after, _ := os.ReadFile(config.GlobalPath()); string(after) != string(before) {
+		t.Fatal("a refused add changed the global config")
+	}
+}
+
+func TestInitForceKeepsBackup(t *testing.T) {
+	e := setup(t)
+	e.writeGlobal(map[string]any{"backends": map[string]any{"mine": fakeBackend(t, "done", "")}})
+	old, _ := os.ReadFile(config.GlobalPath())
+	if code, out, _ := e.cli(nil, "init"); code != 0 || !strings.Contains(out, "already exists") {
+		t.Fatalf("init: %d %s", code, out)
+	}
+	if m, _ := filepath.Glob(config.GlobalPath() + ".bak-*"); len(m) != 0 {
+		t.Fatal("init without --force made a backup")
+	}
+	code, out, _ := e.cli(nil, "init", "--force")
+	m, _ := filepath.Glob(config.GlobalPath() + ".bak-*")
+	if code != 0 || len(m) != 1 || !strings.Contains(out, "the old file is kept as "+m[0]) {
+		t.Fatalf("init --force: %d %s %v", code, out, m)
+	}
+	if kept, _ := os.ReadFile(m[0]); string(kept) != string(old) {
+		t.Fatal("the backup does not hold the old config")
 	}
 }
