@@ -1,0 +1,521 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"openrouting/internal/brief"
+	"openrouting/internal/config"
+	"openrouting/internal/ojson"
+	"openrouting/internal/projects"
+	"openrouting/internal/runner"
+)
+
+const goodBrief = "Task: add a flag\nDone when: tests pass\nBudget: 3 attempts\nEvidence required: test output\n"
+
+func fakePath(t *testing.T) string {
+	p, err := filepath.Abs(filepath.Join("..", "..", "tests", "fake_backend.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func python() string {
+	if which("python") != "" {
+		return "python"
+	}
+	return "python3"
+}
+
+func fakeBackend(t *testing.T, mode, output string) map[string]any {
+	if output == "" {
+		output = "text"
+	}
+	return map[string]any{
+		"command":        []any{python(), fakePath(t), mode, "{model_args}", "{mode_args}"},
+		"model_args":     []any{"--model", "{model}"},
+		"modes":          map[string]any{"read": []any{"ro"}, "write": []any{"rw"}},
+		"prompt_via":     "stdin",
+		"output":         output,
+		"usage_regex":    "tokens used:?\\s*([0-9][0-9,]*)",
+		"limit_patterns": []any{"usage limit"},
+	}
+}
+
+type env struct {
+	t    *testing.T
+	home string
+	work string
+}
+
+func setup(t *testing.T) *env {
+	tmp := t.TempDir()
+	e := &env{t: t, home: filepath.Join(tmp, "home"), work: filepath.Join(tmp, "work")}
+	if err := os.MkdirAll(e.work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENROUTING_HOME", e.home)
+	t.Setenv("OPENROUTING_PROJECT", "")
+	os.Unsetenv("OPENROUTING_PROJECT")
+	t.Setenv(runner.DepthEnv, "")
+	os.Unsetenv(runner.DepthEnv)
+	return e
+}
+
+func (e *env) writeGlobal(data any) {
+	if err := os.MkdirAll(e.home, 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	b, _ := json.Marshal(data)
+	if err := os.WriteFile(config.GlobalPath(), b, 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// setupBackends writes a config whose "code" kind routes through names in order.
+func (e *env) setupBackends(names []string, backends map[string]any) {
+	var route []any
+	for _, n := range names {
+		route = append(route, map[string]any{"backend": n})
+	}
+	e.writeGlobal(map[string]any{
+		"backends": backends,
+		"kinds":    map[string]any{"code": map[string]any{"mode": "write", "route": route, "graph": false}},
+	})
+}
+
+// cli runs openroute -C work argv..., feeding stdin (nil: a terminal-like empty stdin).
+func (e *env) cli(stdin *string, argv ...string) (int, string, string) {
+	dir := e.t.TempDir()
+	outF, _ := os.Create(filepath.Join(dir, "out"))
+	errF, _ := os.Create(filepath.Join(dir, "err"))
+	inPath := filepath.Join(dir, "in")
+	text := ""
+	if stdin != nil {
+		text = *stdin
+	}
+	os.WriteFile(inPath, []byte(text), 0o644)
+	inF, _ := os.Open(inPath)
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = outF, errF
+	Stdout, Stderr, Stdin = outF, errF, inF
+	code := Main(append([]string{"-C", e.work}, argv...))
+	os.Stdout, os.Stderr = oldOut, oldErr
+	Stdout, Stderr, Stdin = os.Stdout, os.Stderr, os.Stdin
+	outF.Close()
+	errF.Close()
+	inF.Close()
+	o, _ := os.ReadFile(filepath.Join(dir, "out"))
+	er, _ := os.ReadFile(filepath.Join(dir, "err"))
+	return code, string(o), string(er)
+}
+
+func (e *env) lastRun() map[string]any {
+	p, err := projects.Resolve(e.work, false)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	data, err := os.ReadFile(p.RunsPath())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var m map[string]any
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &m); err != nil {
+		e.t.Fatal(err)
+	}
+	return m
+}
+
+func str(s string) *string { return &s }
+
+func jsonOf(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// ------------------------------------------------------------------ brief
+
+func TestBriefMissingFields(t *testing.T) {
+	_, err := brief.Check("Task: x\n", 10000, 6000)
+	if err == nil || !strings.Contains(err.Error(), "Done when:") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestBriefSizeLimits(t *testing.T) {
+	warns, err := brief.Check(goodBrief+"Context: "+strings.Repeat("x", 7000), 10000, 6000)
+	if err != nil || len(warns) == 0 {
+		t.Fatalf("warns=%v err=%v", warns, err)
+	}
+	if _, err := brief.Check(goodBrief+strings.Repeat("x", 11000), 10000, 6000); err == nil {
+		t.Fatal("oversized brief accepted")
+	}
+}
+
+func TestBriefReadModeRuleAndOrder(t *testing.T) {
+	p := brief.Assemble(goodBrief, "read", "## Project knowledge: a\nK", "## Code graph\nG")
+	if !strings.Contains(p, "read-only run") {
+		t.Fatal("no read rule")
+	}
+	if !(strings.Index(p, "Project knowledge") < strings.Index(p, "## Brief") && strings.Index(p, "## Brief") < strings.Index(p, "## Code graph")) {
+		t.Fatal("wrong order")
+	}
+	if strings.Contains(brief.Assemble(goodBrief, "write", "", ""), "read-only run") {
+		t.Fatal("read rule in write mode")
+	}
+}
+
+func TestBriefStatus(t *testing.T) {
+	if s := brief.StatusOf("x\n**STATUS:** done"); s != "DONE" {
+		t.Fatalf("got %q", s)
+	}
+	if s := brief.StatusOf("the status is fine"); s != "" {
+		t.Fatalf("got %q", s)
+	}
+}
+
+// ------------------------------------------------------------------ projects
+
+func TestRemoteNormalization(t *testing.T) {
+	for _, u := range []string{"git@github.com:Me/App.git", "https://github.com/me/app", "ssh://git@github.com:22/me/app.git"} {
+		if got := projects.NormalizeRemote(u); got != "github.com/me/app" {
+			t.Errorf("%s -> %s", u, got)
+		}
+	}
+}
+
+func TestPathProjectsAreSeparate(t *testing.T) {
+	e := setup(t)
+	other := filepath.Join(filepath.Dir(e.work), "other")
+	os.MkdirAll(other, 0o755)
+	a, _ := projects.Resolve(e.work, true)
+	b, _ := projects.Resolve(other, true)
+	if a.ID == b.ID {
+		t.Fatal("same id")
+	}
+	if _, err := projects.Remember(a, "uses tabs"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(projects.KnowledgeBlock(a, 2500, 15), "uses tabs") {
+		t.Fatal("note missing")
+	}
+	if projects.KnowledgeBlock(b, 2500, 15) != "" {
+		t.Fatal("knowledge leaked")
+	}
+}
+
+func TestForcedProject(t *testing.T) {
+	e := setup(t)
+	t.Setenv("OPENROUTING_PROJECT", "My Thing")
+	p, _ := projects.Resolve(e.work, true)
+	if p.ID != "my-thing" {
+		t.Fatalf("got %s", p.ID)
+	}
+}
+
+func TestTemplateIsEmptyKnowledge(t *testing.T) {
+	e := setup(t)
+	p, _ := projects.Resolve(e.work, true)
+	if projects.KnowledgeBlock(p, 2500, 15) != "" {
+		t.Fatal("template counted as knowledge")
+	}
+	os.WriteFile(p.KnowledgePath(), []byte("# T\n\n## Stack\nPython 3.12\n\n## Pitfalls\n"), 0o644)
+	block := projects.KnowledgeBlock(p, 2500, 15)
+	if !strings.Contains(block, "## Stack\nPython 3.12") || strings.Contains(block, "Pitfalls") {
+		t.Fatalf("block: %q", block)
+	}
+}
+
+func TestKnowledgeTrimmed(t *testing.T) {
+	e := setup(t)
+	p, _ := projects.Resolve(e.work, true)
+	var lines []string
+	for i := 0; i < 200; i++ {
+		lines = append(lines, "line "+jsonOf(i)+" "+strings.Repeat("y", 50))
+	}
+	os.WriteFile(p.KnowledgePath(), []byte("## Stack\n"+strings.Join(lines, "\n")), 0o644)
+	block := projects.KnowledgeBlock(p, 1000, 15)
+	if len(block) > 1000 || !strings.Contains(block, "trimmed") {
+		t.Fatalf("len %d", len(block))
+	}
+}
+
+// ------------------------------------------------------------------ config
+
+func TestConfigMergeAndValidate(t *testing.T) {
+	e := setup(t)
+	e.writeGlobal(map[string]any{"$comment": "x", "limits": map[string]any{"ttl_seconds": 5}})
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lim := cfg.Obj("limits")
+	if intOf(lim.Val("ttl_seconds")) != 5 || intOf(lim.Val("max_brief_bytes")) != 10000 {
+		t.Fatal(ojson.Marshal(lim))
+	}
+	e.writeGlobal(map[string]any{"kinds": map[string]any{"code": map[string]any{"route": []any{map[string]any{"backend": "nope"}}}}})
+	if _, err := config.Load(""); err == nil {
+		t.Fatal("bad backend accepted")
+	}
+}
+
+func TestProjectOverride(t *testing.T) {
+	e := setup(t)
+	p, _ := projects.Resolve(e.work, true)
+	os.WriteFile(p.ConfigPath(), []byte(`{"limits": {"knowledge_bytes": 99}}`), 0o644)
+	cfg, err := config.Load(p.ConfigPath())
+	if err != nil || intOf(cfg.Obj("limits").Val("knowledge_bytes")) != 99 {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildCommand(t *testing.T) {
+	e := setup(t)
+	b := config.Defaults().Obj("backends")
+	argv, stdin := runner.BuildCommand(b.Obj("codex"), "", "read", "P", e.work)
+	want := []string{"codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-"}
+	if jsonOf(argv) != jsonOf(want) || stdin == nil || *stdin != "P" {
+		t.Fatalf("argv %v", argv)
+	}
+	argv, stdin = runner.BuildCommand(b.Obj("opencode"), "m1", "write", "P", e.work)
+	if argv[len(argv)-1] != "P" || !strings.Contains(jsonOf(argv), `"m1"`) || stdin != nil {
+		t.Fatalf("argv %v", argv)
+	}
+}
+
+// ------------------------------------------------------------------ run
+
+func TestRunDone(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "done", "")})
+	code, out, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 || !strings.Contains(out, "STATUS: DONE") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+	r := e.lastRun()
+	if r["backend"] != "a" || r["status"] != "DONE" || jsonOf(r["tokens"]) != `{"total":1234}` {
+		t.Fatal(jsonOf(r))
+	}
+}
+
+func TestFallbackOnLimitAndMissing(t *testing.T) {
+	e := setup(t)
+	missing := fakeBackend(t, "done", "")
+	missing["command"] = []any{"definitely-not-a-real-binary-xyz"}
+	e.setupBackends([]string{"gone", "limited", "b"}, map[string]any{
+		"gone": missing, "limited": fakeBackend(t, "limit", ""), "b": fakeBackend(t, "done", "")})
+	code, _, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 || !strings.Contains(errS, "falling back") {
+		t.Fatalf("code %d\n%s", code, errS)
+	}
+	if f := jsonOf(e.lastRun()["fallbacks"]); f != `["gone:missing","limited:unavailable"]` {
+		t.Fatal(f)
+	}
+}
+
+func TestClaudeAuthFailureFallsBack(t *testing.T) {
+	e := setup(t)
+	auth := fakeBackend(t, "authfail", "claude-json")
+	var pats []any
+	for _, p := range config.Defaults().Obj("backends").Obj("claude").List("limit_patterns") {
+		pats = append(pats, ojson.Str(p))
+	}
+	auth["limit_patterns"] = pats
+	e.setupBackends([]string{"c", "b"}, map[string]any{"c": auth, "b": fakeBackend(t, "done", "")})
+	code, _, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 {
+		t.Fatalf("code %d\n%s", code, errS)
+	}
+	if f := jsonOf(e.lastRun()["fallbacks"]); f != `["c:unavailable"]` {
+		t.Fatal(f)
+	}
+}
+
+func TestAllUnavailable(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"limited"}, map[string]any{"limited": fakeBackend(t, "limit", "")})
+	if code, _, _ := e.cli(str(goodBrief), "run", "code"); code != runner.ExitAllUnavailable {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestNoStatusDoesNotFallBack(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a", "b"}, map[string]any{"a": fakeBackend(t, "nostatus", ""), "b": fakeBackend(t, "done", "")})
+	code, _, errS := e.cli(str(goodBrief), "run", "code")
+	if code != runner.ExitNoStatus || strings.Contains(errS, "falling back") {
+		t.Fatalf("code %d\n%s", code, errS)
+	}
+}
+
+func TestTimeout(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "sleep", "")})
+	if code, _, _ := e.cli(str(goodBrief), "run", "code", "--ttl", "2"); code != runner.ExitTimeout {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestTTLCoversPromptHandover(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "noread", "")})
+	big := goodBrief + "Context: " + strings.Repeat("x", 9000) + "\n"
+	start := time.Now()
+	if code, _, _ := e.cli(&big, "run", "code", "--ttl", "2"); code != runner.ExitTimeout {
+		t.Fatalf("code %d", code)
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Fatal("too slow")
+	}
+}
+
+func TestLeftoverChildKeepsLastLine(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "orphan", "")})
+	start := time.Now()
+	code, out, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 || !strings.Contains(out, "STATUS: DONE") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+	if d := time.Since(start); d > 5500*time.Millisecond {
+		t.Fatalf("took %s", d)
+	}
+}
+
+func TestNonObjectJSONIsNoStatus(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "jsonlist", "claude-json")})
+	if code, _, _ := e.cli(str(goodBrief), "run", "code"); code != runner.ExitNoStatus {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestLimitWordInLongReplyDoesNotFallBack(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a", "b"}, map[string]any{"a": fakeBackend(t, "longmention", ""), "b": fakeBackend(t, "done", "")})
+	code, _, errS := e.cli(str(goodBrief), "run", "code")
+	if code != runner.ExitNoStatus || strings.Contains(errS, "falling back") {
+		t.Fatalf("code %d\n%s", code, errS)
+	}
+}
+
+func TestBadDepthValueIsRefused(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "done", "")})
+	t.Setenv(runner.DepthEnv, "abc")
+	if code, _, _ := e.cli(str(goodBrief), "run", "code"); code != runner.ExitUsage {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestDepthGuard(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "done", "")})
+	t.Setenv(runner.DepthEnv, "1")
+	if code, _, _ := e.cli(str(goodBrief), "run", "code"); code != runner.ExitUsage {
+		t.Fatalf("code %d", code)
+	}
+}
+
+func TestBatchLauncherWithPromptArgFallsBack(t *testing.T) {
+	if os.PathSeparator != '\\' {
+		t.Skip("batch launchers are Windows-only")
+	}
+	e := setup(t)
+	cmd := filepath.Join(e.work, "agent.cmd")
+	os.WriteFile(cmd, []byte("@echo STATUS: DONE\r\n"), 0o644)
+	launcher := map[string]any{"command": []any{cmd, "{prompt}"}, "prompt_via": "arg", "output": "text"}
+	e.setupBackends([]string{"bat", "b"}, map[string]any{"bat": launcher, "b": fakeBackend(t, "done", "")})
+	code, _, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 || !strings.Contains(errS, "batch launcher") {
+		t.Fatalf("code %d\n%s", code, errS)
+	}
+}
+
+func TestClaudeJSONOutput(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "json", "claude-json")})
+	code, out, errS := e.cli(str(goodBrief), "run", "code")
+	if code != 0 || !strings.Contains(out, "**STATUS:** DONE") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+	if tok := jsonOf(e.lastRun()["tokens"]); tok != `{"cost_usd":0.01,"input":10,"output":5}` {
+		t.Fatal(tok)
+	}
+}
+
+func TestModelAndModeArgs(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "echo-args", "")})
+	code, out, errS := e.cli(str(goodBrief), "run", "code", "--model", "big")
+	if code != 0 || !strings.Contains(out, `["--model", "big", "rw"]`) {
+		t.Fatalf("code %d\n%s\n%s", code, out, errS)
+	}
+}
+
+func TestBadBriefRefused(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "done", "")})
+	code, _, errS := e.cli(str("Task: only this"), "run", "code")
+	if code != runner.ExitUsage || !strings.Contains(errS, "missing") {
+		t.Fatalf("code %d\n%s", code, errS)
+	}
+}
+
+func TestDryRunIncludesKnowledge(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "done", "")})
+	e.cli(nil, "remember", "run make check before pushing")
+	code, out, _ := e.cli(str(goodBrief), "run", "code", "--dry-run")
+	if code != 0 || !strings.Contains(out, "run make check before pushing") || !strings.Contains(out, "## Brief") {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	_, out, _ = e.cli(str(goodBrief), "run", "code", "--dry-run", "--no-knowledge")
+	if strings.Contains(out, "make check") {
+		t.Fatal("knowledge not dropped")
+	}
+}
+
+// ------------------------------------------------------------------ cli
+
+func TestMiscCommands(t *testing.T) {
+	e := setup(t)
+	for _, argv := range [][]string{{"init"}, {"kinds"}, {"config"}, {"project"}, {"project", "list"},
+		{"knowledge"}, {"instructions"}, {"stats"}, {"stats", "--all"}} {
+		if code, _, errS := e.cli(nil, argv...); code != 0 {
+			t.Errorf("%v: code %d %s", argv, code, errS)
+		}
+	}
+	if !exists(config.GlobalPath()) {
+		t.Fatal("init wrote no config")
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	e := setup(t)
+	for _, argv := range [][]string{{}, {"nope"}, {"run"}, {"project", "bogus"}, {"run", "code", "--ttl", "x"}, {"kinds", "--bogus"}} {
+		if code, _, _ := e.cli(nil, argv...); code != 2 {
+			t.Errorf("%v: code %d", argv, code)
+		}
+	}
+	if code, out, _ := e.cli(nil, "--version"); code != 0 || strings.TrimSpace(out) != "openroute "+Version {
+		t.Fatalf("version: %q", out)
+	}
+	if code, _, _ := e.cli(nil, "config", "--def"); code != 0 {
+		t.Fatal("prefix abbreviation rejected")
+	}
+}
+
+func TestStatsAfterRuns(t *testing.T) {
+	e := setup(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "done", "")})
+	e.cli(str(goodBrief), "run", "code")
+	e.cli(str(goodBrief), "run", "code")
+	code, out, _ := e.cli(nil, "stats")
+	if code != 0 || !strings.Contains(out, "2 runs") || !strings.Contains(out, "total=2468") {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+}

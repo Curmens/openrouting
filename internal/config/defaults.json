@@ -1,0 +1,188 @@
+{
+  "limits": {
+    "max_brief_bytes": 10000,
+    "warn_brief_bytes": 6000,
+    "knowledge_bytes": 2500,
+    "memory_notes": 15,
+    "ttl_seconds": 900
+  },
+  "graph": {
+    "enabled": true,
+    "budget": 800
+  },
+  "backends": {
+    "claude": {
+      "description": "Claude Code CLI (Claude subscription or API key)",
+      "command": [
+        "claude",
+        "-p",
+        "--output-format",
+        "json",
+        "{model_args}",
+        "{mode_args}"
+      ],
+      "model_args": [
+        "--model",
+        "{model}"
+      ],
+      "modes": {
+        "read": [
+          "--allowedTools",
+          "Read,Grep,Glob",
+          "--disallowedTools",
+          "Edit,Write,NotebookEdit,Bash"
+        ],
+        "write": [
+          "--permission-mode",
+          "acceptEdits",
+          "--allowedTools",
+          "Read,Grep,Glob,Edit,Write,Bash"
+        ]
+      },
+      "prompt_via": "stdin",
+      "output": "claude-json",
+      "limit_patterns": [
+        "usage limit",
+        "rate limit",
+        "limit reached",
+        "overloaded",
+        "credit balance is too low",
+        "please run /login",
+        "invalid api key",
+        "failed to authenticate",
+        "claude auth login",
+        "not logged in"
+      ]
+    },
+    "codex": {
+      "description": "OpenAI Codex CLI (ChatGPT subscription or API key)",
+      "command": [
+        "codex",
+        "exec",
+        "--skip-git-repo-check",
+        "{model_args}",
+        "{mode_args}",
+        "-"
+      ],
+      "model_args": [
+        "-m",
+        "{model}"
+      ],
+      "modes": {
+        "read": [
+          "--sandbox",
+          "read-only"
+        ],
+        "write": [
+          "--sandbox",
+          "workspace-write"
+        ]
+      },
+      "prompt_via": "stdin",
+      "output": "text",
+      "usage_regex": "tokens used:?\\s*([0-9][0-9,]*)",
+      "limit_patterns": [
+        "usage limit",
+        "rate limit",
+        "quota",
+        "try again in",
+        "please log in",
+        "not logged in",
+        "401 unauthorized"
+      ]
+    },
+    "opencode": {
+      "description": "opencode CLI (any provider configured in opencode)",
+      "command": [
+        "opencode",
+        "run",
+        "--pure",
+        "{model_args}",
+        "{mode_args}",
+        "--dir",
+        "{cwd}",
+        "{prompt}"
+      ],
+      "model_args": [
+        "-m",
+        "{model}"
+      ],
+      "modes": {
+        "read": [
+          "--agent",
+          "plan"
+        ],
+        "write": [
+          "--agent",
+          "build"
+        ]
+      },
+      "prompt_via": "arg",
+      "output": "text",
+      "limit_patterns": [
+        "rate limit",
+        "quota",
+        "insufficient",
+        "unauthorized"
+      ]
+    }
+  },
+  "kinds": {
+    "review": {
+      "description": "Review a diff, branch or files for bugs, security and performance",
+      "mode": "read",
+      "route": [
+        {
+          "backend": "codex"
+        },
+        {
+          "backend": "claude",
+          "model": "opus"
+        }
+      ],
+      "graph": false
+    },
+    "architect": {
+      "description": "Design, architecture and trade-off advice; read-only analysis",
+      "mode": "read",
+      "route": [
+        {
+          "backend": "claude",
+          "model": "opus"
+        },
+        {
+          "backend": "codex"
+        }
+      ],
+      "graph": true
+    },
+    "code": {
+      "description": "Implement a change, fix a bug, write tests (edits files, runs commands)",
+      "mode": "write",
+      "route": [
+        {
+          "backend": "codex"
+        },
+        {
+          "backend": "claude",
+          "model": "sonnet"
+        }
+      ],
+      "graph": false
+    },
+    "debug": {
+      "description": "Investigate a failure by running commands; may fix it",
+      "mode": "write",
+      "route": [
+        {
+          "backend": "claude",
+          "model": "sonnet"
+        },
+        {
+          "backend": "codex"
+        }
+      ],
+      "graph": false
+    }
+  }
+}

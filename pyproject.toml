@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openrouting"
+version = "0.1.0"
+description = "Route coding-agent tasks to the CLI subscriptions you have (Claude Code, Codex, opencode...) with per-project knowledge."
+requires-python = ">=3.10"
+readme = "README.md"
+dependencies = []
+
+[project.scripts]
+openroute = "openrouting.cli:main"
+
+[tool.setuptools]
+packages = ["openrouting"]

@@ -1,0 +1,23 @@
+# Build output
+*.exe
+/openroute
+/openroute-go
+dist/
+build/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Downloaded third-party bundle (reference only)
+downloads/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

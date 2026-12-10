@@ -1,0 +1,199 @@
+# openrouting
+
+`openroute` hands a task to the agent CLIs you already pay for — Claude Code
+(Claude subscription) and Codex (ChatGPT subscription), or opencode — chosen by
+the **kind** of task, with a fallback list for when one is missing or out of
+quota. Every run gets the same guard rails: a size-limited brief, a TTL, a
+required `STATUS:` report, a run ledger, optional graphify code-graph context,
+and **per-project knowledge** so notes about one repo never leak into another.
+
+Python 3.10+, standard library only, Windows / macOS / Linux.
+
+## Install
+
+```powershell
+pip install -e .
+openroute init      # writes ~/.openrouting/config.json and registers this project
+openroute doctor    # checks config, backends on PATH, routes, graphify
+```
+
+`doctor` exits 1 when a backend used by a route is not installed. Logins and
+quota are only discovered when a run starts.
+
+## Running a task
+
+A brief is plain text with four required fields:
+
+```text
+Task: add a --json flag to `openroute stats`
+Done when: `openroute stats --json` prints valid JSON and tests pass
+Budget: 3 attempts at the test suite
+Evidence required: test output
+Context: (optional) files, constraints, what you already tried
+```
+
+```powershell
+openroute run code brief.txt            # brief from a file
+Get-Content brief.txt | openroute run review
+openroute run architect "Task: ...`nDone when: ...`nBudget: ...`nEvidence required: ..."
+openroute run code brief.txt --dry-run  # print the assembled prompt, run nothing
+openroute run code brief.txt --backend claude --model opus   # bypass the route
+```
+
+Other flags: `--ttl SECONDS`, `--no-knowledge`, `--no-graph`, `-C DIR` (act on
+another project directory).
+
+### Kinds and fallback
+
+| kind | mode | default route | graph |
+|---|---|---|---|
+| review | read | codex → claude (opus) | no |
+| architect | read | claude (opus) → codex | yes |
+| code | write | codex → claude (sonnet) | no |
+| debug | write | claude (sonnet) → codex | no |
+
+`openroute kinds` prints the effective table. A later backend is tried **only**
+when the earlier one is not on PATH or looks out of quota / logged out (its
+`limit_patterns` matched). A run that simply fails, times out or forgets its
+`STATUS:` line is not retried elsewhere. For write kinds, if the failed attempt
+already changed the working tree (git status/diff fingerprint), fallback stops
+so two agents never stack edits; check `git status` and rerun with `--backend`.
+
+### Limits
+
+| limit | default | key |
+|---|---|---|
+| brief size (refused above) | 10000 bytes | `limits.max_brief_bytes` |
+| brief size (warning) | 6000 bytes | `limits.warn_brief_bytes` |
+| project knowledge in prompt | 2500 bytes | `limits.knowledge_bytes` |
+| `remember` notes included | 15 most recent | `limits.memory_notes` |
+| wall clock per attempt | 900 s | `limits.ttl_seconds` |
+| graph query budget | 800 | `graph.budget` |
+
+On timeout the whole process tree is killed (`taskkill /T` on Windows,
+process group on POSIX). A run started from inside a routed run is refused
+(`OPENROUTING_DEPTH`), so agents can't recurse into each other.
+
+### Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | the backend reported `STATUS:` (DONE, BLOCKED or BUDGET_EXHAUSTED — read it) |
+| 2 | usage error, bad brief, bad config, or nested run |
+| 3 | backend ended without a `STATUS:` line |
+| 4 | no backend in the route was available |
+| 124 | TTL reached |
+| 130 | interrupted |
+| other | the backend's own non-zero exit code |
+
+## Configuration
+
+Layers, later wins: built-in defaults (`openroute config --defaults`) <
+`~/.openrouting/config.json` < the project's `config.json`. Objects merge key
+by key; lists (routes, commands) replace. Keys starting with `$` are comments.
+`OPENROUTING_HOME` moves the home folder. `openroute config` prints the merged
+result for the current project.
+
+Example: Claude Max for design and debugging, ChatGPT/Codex for the bulk of
+coding and reviews, opencode as last resort:
+
+```json
+{
+  "limits": { "ttl_seconds": 1200 },
+  "kinds": {
+    "review":    { "route": [{"backend": "codex"}, {"backend": "claude", "model": "opus"}] },
+    "architect": { "route": [{"backend": "claude", "model": "opus"}, {"backend": "codex", "model": "gpt-5"}] },
+    "code":      { "route": [{"backend": "codex"}, {"backend": "claude", "model": "sonnet"}, {"backend": "opencode"}] },
+    "debug":     { "route": [{"backend": "claude", "model": "sonnet"}, {"backend": "codex"}] },
+    "docs": {
+      "description": "Write or update documentation",
+      "mode": "write",
+      "route": [{"backend": "claude", "model": "haiku"}],
+      "graph": false
+    }
+  }
+}
+```
+
+New kinds are just new keys. A new backend is a command template:
+
+```json
+"backends": {
+  "gemini": {
+    "command": ["gemini", "{model_args}", "{mode_args}", "-p", "{prompt}"],
+    "model_args": ["-m", "{model}"],
+    "modes": { "read": [], "write": ["--yolo"] },
+    "prompt_via": "arg",
+    "output": "text",
+    "limit_patterns": ["quota", "rate limit"]
+  }
+}
+```
+
+Placeholders: `{model_args}` (dropped when no model is set), `{mode_args}`,
+`{prompt}` (with `prompt_via: "arg"`), `{cwd}`. `output` is `text` (streamed
+live; tokens via `usage_regex`) or `claude-json` (Claude Code's
+`--output-format json`; tokens and cost read from it). `env` adds environment
+variables for that backend.
+
+> **Codex flags are unverified.** The default `codex` entry
+> (`codex exec --skip-git-repo-check --sandbox read-only|workspace-write -m MODEL -`)
+> follows the Codex CLI docs but was not run here (codex wasn't installed).
+> Try a small read-only run first (`openroute run review brief.txt --backend codex`)
+> and override `backends.codex.command` / `modes` if your version differs.
+
+## Project knowledge
+
+Each project gets its own folder under `~/.openrouting/projects/<id>/`:
+
+| file | purpose |
+|---|---|
+| `knowledge.md` | curated facts: stack, commands, conventions, pitfalls (edit by hand) |
+| `memory.md` | dated notes appended by `openroute remember` |
+| `config.json` | per-project overrides (routes, limits) |
+| `runs.jsonl` | ledger of every run |
+| `project.json` | id, root, remote |
+
+The id is the normalized git remote (`github.com/me/app` → `github-com-me-app`),
+so clones and worktrees share knowledge; without a remote it is the folder name
+plus a hash of its path. Force one with `OPENROUTING_PROJECT=name`.
+
+Before each run the non-empty sections of `knowledge.md` plus the latest
+notes are put ahead of the brief, trimmed to `limits.knowledge_bytes`.
+Template comments and empty headings are dropped, so an untouched template
+adds nothing.
+
+```powershell
+openroute remember "integration tests need docker running"
+openroute knowledge         # what the next prompt will include
+openroute project           # id, root, paths
+openroute project path      # the project's folder
+openroute project list
+```
+
+## Graphify
+
+For kinds with `"graph": true` (default: architect), when
+[graphify](https://pypi.org/project/graphifyy/) is installed and the project is
+a git repo, `openroute` builds `graphify-out/` locally (`GRAPHIFY_BACKEND=none`,
+no model calls), keeps it out of git via `.git/info/exclude`, refreshes it on
+later runs, and appends the query result for the brief's `Task:` line under
+`## Code graph (partial; verify in the files)`. A graph the repo commits is
+queried but never rewritten. Any failure just skips the section. Disable with
+`"graph": {"enabled": false}` or `--no-graph`.
+
+## Stats and agent instructions
+
+```powershell
+openroute stats         # runs, DONE rate, minutes, tokens by backend and kind (this project)
+openroute stats --all   # every project
+openroute instructions  # text to paste into CLAUDE.md / AGENTS.md telling an agent how to delegate
+```
+
+## Tests
+
+```powershell
+python -m unittest discover -s tests -t .
+```
+
+The tests use a fake backend script, so no real CLI or quota is needed.
