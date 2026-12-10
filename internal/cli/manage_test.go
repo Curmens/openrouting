@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/huh/v2"
+
 	"openrouting/internal/config"
 	"openrouting/internal/projects"
+	"openrouting/internal/runner"
 )
 
 var fakeCLIs = map[string]string{
@@ -124,6 +127,59 @@ func TestAccountCommands(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude-2", "in")); err != nil {
 		t.Fatal("remove deleted the login")
+	}
+}
+
+func TestAccountAddAsksWhereToSave(t *testing.T) {
+	e := setup(t)
+	isolate(t)
+	e.setupBackends([]string{"a"}, map[string]any{"a": fakeBackend(t, "done", "")})
+
+	oldTerm, oldAsk := isTerminal, askScope
+	t.Cleanup(func() { isTerminal, askScope = oldTerm, oldAsk })
+	isTerminal = func() bool { return true }
+	var answer bool
+	var answerErr error
+	asked := 0
+	askScope = func(cwd, name string) (bool, error) {
+		asked++
+		return answer, answerErr
+	}
+	in := func(name string) any {
+		t.Helper()
+		_, out, _ := e.cli(nil, "account", "list", "--no-status", "--json")
+		var rows []map[string]any
+		json.Unmarshal([]byte(out), &rows)
+		for _, r := range rows {
+			if r["name"] == name {
+				return r["in"]
+			}
+		}
+		return nil
+	}
+
+	answer = true
+	if code, out, errS := e.cli(nil, "account", "add", "claude", "proj-acct"); code != 0 || asked != 1 || in("proj-acct") != "project" {
+		t.Fatalf("answered project: code %d, asked %d, in %v\n%s\n%s", code, asked, in("proj-acct"), out, errS)
+	}
+
+	answer, answerErr = false, huh.ErrUserAborted
+	if code, out, _ := e.cli(nil, "account", "add", "claude", "gone"); code != runner.ExitInterrupted || !strings.Contains(out, "nothing saved") || in("gone") != nil {
+		t.Fatalf("aborted: code %d, in %v\n%s", code, in("gone"), out)
+	}
+
+	answerErr = nil
+	asked = 0
+	if code, _, errS := e.cli(nil, "account", "add", "claude", "glob", "--global"); code != 0 || asked != 0 || in("glob") != "global" {
+		t.Fatalf("--global: code %d, asked %d, in %v\n%s", code, asked, in("glob"), errS)
+	}
+	if code, _, errS := e.cli(nil, "account", "add", "claude", "both", "--global", "--project"); code != 2 || asked != 0 {
+		t.Fatalf("--global --project: code %d, asked %d\n%s", code, asked, errS)
+	}
+
+	isTerminal = func() bool { return false }
+	if code, _, _ := e.cli(nil, "account", "add", "claude", "script"); code != 0 || asked != 0 || in("script") != "global" {
+		t.Fatalf("no terminal: code %d, asked %d, in %v", code, asked, in("script"))
 	}
 }
 

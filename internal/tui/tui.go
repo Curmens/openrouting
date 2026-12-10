@@ -407,6 +407,10 @@ func (m *Model) addForm() tea.Cmd {
 		return nil
 	}
 	v := &addValues{cli: "claude", layer: "global"}
+	projectOption := "project config: only this project"
+	if m.project != nil {
+		projectOption = fmt.Sprintf("project config: only %s (%s)", m.project.Name, tildePath(m.project.Root))
+	}
 	backends := m.cfg.Obj("backends")
 	f := huh.NewForm(huh.NewGroup(
 		huh.NewSelect[string]().Title("CLI").Options(huh.NewOptions(accounts.MultiCLIs()...)...).Value(&v.cli),
@@ -424,9 +428,9 @@ func (m *Model) addForm() tea.Cmd {
 		huh.NewMultiSelect[string]().Title("Add it to these routes (as the last step)").
 			Options(huh.NewOptions(m.kinds...)...).Value(&v.kinds),
 		huh.NewInput().Title("Model for those steps").Description("empty: the CLI's default").Value(&v.model),
-		huh.NewSelect[string]().Title("Save in").Options(
-			huh.NewOption("global config (every project)", "global"),
-			huh.NewOption("this project's config", "project")).Value(&v.layer),
+		huh.NewSelect[string]().Title("Where should it be saved?").Options(
+			huh.NewOption("global config: every project", "global"),
+			huh.NewOption(projectOption, "project")).Value(&v.layer),
 	).Title("Add an account"))
 	return m.openForm(f, func() tea.Cmd { return m.addAccount(v) })
 }

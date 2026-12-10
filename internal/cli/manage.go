@@ -12,6 +12,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
 
 	"openrouting/internal/accounts"
@@ -85,24 +87,41 @@ func (a *app) accountCommand() *cobra.Command {
 	list.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 
 	var spec accounts.AddSpec
-	var addProject bool
+	var addProject, addGlobal bool
 	add := &cobra.Command{
 		Use:   "add CLI NAME",
 		Short: "add an account: a backend with its own login folder",
 		Long: "Add an account: a backend NAME that extends the built-in claude or codex backend\n" +
 			"with its own login folder (default ~/.NAME), then sign in with `openroute account login NAME`.\n\n" +
+			"In a terminal it asks whether to save the account in the global config (every project)\n" +
+			"or in this project's config; --global or --project skip the question. Without a\n" +
+			"terminal it goes to the global config.\n\n" +
 			"Example: openroute account add claude claude-2 --kinds review,architect --model opus",
 		Args: exactArgs(2, "CLI NAME"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			spec.CLI, spec.Name = args[0], args[1]
-			return a.do(func() (int, error) { return cmdAccountAdd(a.cwd(), spec, addProject) })
+			return a.do(func() (int, error) {
+				project := addProject
+				if !addProject && !addGlobal && isTerminal() {
+					var err error
+					if project, err = askScope(a.cwd(), spec.Name); errors.Is(err, huh.ErrUserAborted) {
+						out("Cancelled; nothing saved.")
+						return runner.ExitInterrupted, nil
+					} else if err != nil {
+						return 0, err
+					}
+				}
+				return cmdAccountAdd(a.cwd(), spec, project)
+			})
 		},
 	}
 	add.Flags().StringVar(&spec.Dir, "dir", "", "login folder (default ~/.NAME)")
 	add.Flags().StringSliceVar(&spec.Kinds, "kinds", nil, "add the account as the last step of these kinds' routes (or 'all')")
 	add.Flags().StringVar(&spec.Model, "model", "", "model for those route steps")
 	add.Flags().StringVar(&spec.Description, "description", "", "backend description")
-	add.Flags().BoolVar(&addProject, "project", false, "put it in this project's config instead of the global one")
+	add.Flags().BoolVar(&addProject, "project", false, "put it in this project's config without asking")
+	add.Flags().BoolVar(&addGlobal, "global", false, "put it in the global config (every project) without asking")
+	add.MarkFlagsMutuallyExclusive("global", "project")
 
 	login := &cobra.Command{
 		Use: "login NAME", Short: "sign in to an account with its CLI", Args: exactArgs(1, "NAME"),
@@ -193,6 +212,26 @@ func cmdAccountList(cwd string, status, asJSON bool) (int, error) {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", ac.Name, cli, ac.Location(), s.BackendSource(ac.Name), state, kinds)
 	}
 	return 0, w.Flush()
+}
+
+// askScope asks in the terminal whether account name goes in the global config
+// or this project's config. Tests replace it.
+var askScope = func(cwd, name string) (project bool, err error) {
+	p, err := projects.Resolve(cwd, false)
+	if err != nil {
+		return false, err
+	}
+	choice := "global"
+	keys := huh.NewDefaultKeyMap()
+	keys.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"))
+	err = huh.NewForm(huh.NewGroup(huh.NewSelect[string]().
+		Title(fmt.Sprintf("Where should %s be saved?", name)).
+		Description("esc cancels").
+		Options(
+			huh.NewOption("global config: every project", "global"),
+			huh.NewOption(fmt.Sprintf("project config: only %s (%s)", p.Name, tilde(p.Root)), "project")).
+		Value(&choice))).WithKeyMap(keys).Run()
+	return choice == "project", err
 }
 
 func cmdAccountAdd(cwd string, spec accounts.AddSpec, project bool) (int, error) {
