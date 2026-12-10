@@ -48,10 +48,9 @@ func Add(s *configedit.Set, l *configedit.Layer, spec AddSpec) (Account, error) 
 	if !configedit.ValidName(spec.Name) {
 		return Account{}, usage("bad account name '%s': use letters, digits, '.', '_' and '-'", spec.Name)
 	}
-	cfg, err := s.Effective()
-	if err != nil {
-		return Account{}, err
-	}
+	// Merged, not Effective: adding the account may be what makes a broken
+	// config load again (a route naming it); Save checks the result.
+	cfg := s.Merged()
 	if cfg.Obj("backends").Has(spec.Name) {
 		return Account{}, usage("backend '%s' already exists (%s)", spec.Name, s.BackendSource(spec.Name))
 	}

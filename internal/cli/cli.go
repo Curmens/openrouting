@@ -16,6 +16,7 @@ import (
 
 	"openrouting/internal/brief"
 	"openrouting/internal/config"
+	"openrouting/internal/configedit"
 	"openrouting/internal/graph"
 	"openrouting/internal/ojson"
 	"openrouting/internal/projects"
@@ -118,10 +119,17 @@ func cmdInit(cwd string, force bool) (int, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return 1, err
 		}
+		backup, err := configedit.Backup(path)
+		if err != nil {
+			return 1, err
+		}
 		if err := os.WriteFile(path, []byte(ojson.MarshalIndent(config.Starter())+"\n"), 0o644); err != nil {
 			return 1, err
 		}
 		out("wrote %s", path)
+		if backup != "" {
+			out("the old file is kept as %s", backup)
+		}
 	}
 	p, err := projects.Resolve(cwd, true)
 	if err != nil {

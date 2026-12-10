@@ -4,7 +4,9 @@
 package configedit
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,6 +81,26 @@ func (s *Set) Effective() (*ojson.Object, error) {
 	return config.Build(s.upTo(top)...)
 }
 
+// Merged is the project's config merged, with "extends" resolved where it can
+// be, but not validated: what an edit looks at when the config does not load
+// yet (the edit may be what repairs it; Save still checks the result).
+func (s *Set) Merged() *ojson.Object {
+	var top *Layer = s.Global
+	if s.Project != nil {
+		top = s.Project
+	}
+	cfg := config.Defaults()
+	for _, l := range s.upTo(top) {
+		cfg = config.DeepMerge(cfg, l)
+	}
+	if b := cfg.Obj("backends"); b != nil {
+		if resolved, err := config.ResolveExtends(b); err == nil {
+			cfg.Set("backends", resolved)
+		}
+	}
+	return cfg
+}
+
 // Check validates the global layer on its own (what projects without their own
 // config get) and, when there is a project, the project's full config.
 func (s *Set) Check() error {
@@ -104,13 +126,9 @@ func (s *Set) Save(l *Layer) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	backup := ""
-	if old, err := os.ReadFile(l.Path); err == nil {
-		backup = l.Path + ".bak-" + time.Now().Format("20060102-150405.000")
-		if err := os.WriteFile(backup, old, 0o600); err != nil {
-			return "", err
-		}
-		prune(l.Path)
+	backup, err := Backup(l.Path)
+	if err != nil {
+		return "", err
 	}
 	tmp, err := os.CreateTemp(dir, ".config-*.json")
 	if err != nil {
@@ -134,6 +152,24 @@ func (s *Set) Save(l *Layer) (string, error) {
 		os.Remove(name)
 		return "", werr
 	}
+	return backup, nil
+}
+
+// Backup copies the file at path to <path>.bak-<time>, keeping the newest
+// KeepBackups copies, and returns the copy's path ("" when there is no file).
+func Backup(path string) (string, error) {
+	old, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	backup := path + ".bak-" + time.Now().Format("20060102-150405.000")
+	if err := os.WriteFile(backup, old, 0o600); err != nil {
+		return "", err
+	}
+	prune(path)
 	return backup, nil
 }
 
