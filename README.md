@@ -136,6 +136,19 @@ live; tokens via `usage_regex`) or `claude-json` (Claude Code's
 `--output-format json`; tokens and cost read from it). `env` adds environment
 variables for that backend.
 
+A route step can also set `agent` and `env`. `agent` works with backends that
+define `agent_args` (built in: opencode, as `--agent NAME`) and replaces the
+mode args, so give read kinds a read-only agent. `env` is merged over the
+backend's `env`. One opencode backend can then serve several kinds:
+
+```json
+"kinds": {
+  "review": { "route": [{"backend": "opencode", "model": "provider/large", "agent": "review"}] },
+  "code":   { "route": [{"backend": "opencode", "model": "provider/fast", "agent": "build",
+                         "env": {"OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1"}}] }
+}
+```
+
 > **Codex flags are unverified.** The default `codex` entry
 > (`codex exec --skip-git-repo-check --sandbox read-only|workspace-write -m MODEL -`)
 > follows the Codex CLI docs but was not run here (codex wasn't installed).

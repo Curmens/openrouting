@@ -40,14 +40,19 @@ class Attempt:
     text: str = ""
 
 
-def build_command(backend: dict, model: str | None, mode: str, prompt: str, cwd: Path) -> tuple[list[str], str | None]:
+def build_command(backend: dict, model: str | None, mode: str, prompt: str, cwd: Path,
+                  agent: str | None = None) -> tuple[list[str], str | None]:
     argv: list[str] = []
     for part in backend["command"]:
         if part == "{model_args}":
             if model:
                 argv += [a.replace("{model}", model) for a in backend.get("model_args", [])]
         elif part == "{mode_args}":
-            argv += list(backend.get("modes", {}).get(mode, []))
+            if agent and backend.get("agent_args"):
+                # The named agent carries its own permissions, so it replaces the mode's args.
+                argv += [a.replace("{agent}", agent) for a in backend["agent_args"]]
+            else:
+                argv += list(backend.get("modes", {}).get(mode, []))
         elif part == "{prompt}":
             argv.append(prompt)
         else:
@@ -415,9 +420,23 @@ def worktree_fingerprint(cwd: Path) -> str | None:
     return h.hexdigest()
 
 
+def step_detail(step: dict) -> str:
+    """'MODEL, agent NAME' for a route step; either part may be missing."""
+    parts = [step.get("model") or "", f"agent {step['agent']}" if step.get("agent") else ""]
+    return ", ".join(p for p in parts if p)
+
+
+def step_backend(cfg: dict, step: dict) -> dict:
+    """The step's backend, with the step's env (if any) merged over the backend's env."""
+    backend = cfg["backends"][step["backend"]]
+    if step.get("env"):
+        backend = {**backend, "env": {**backend.get("env", {}), **step["env"]}}
+    return backend
+
+
 def run_backend(name: str, backend: dict, model: str | None, mode: str, prompt: str,
-                cwd: Path, ttl: int) -> Attempt:
-    argv, stdin = build_command(backend, model, mode, prompt, cwd)
+                cwd: Path, ttl: int, agent: str | None = None) -> Attempt:
+    argv, stdin = build_command(backend, model, mode, prompt, cwd, agent)
     exe = shutil.which(argv[0])
     if not exe:
         return Attempt(name, model, "missing", reason=f"'{argv[0]}' not found on PATH")
@@ -465,11 +484,12 @@ def run(cfg: dict, kind_name: str, prompt: str, cwd: Path, route: list[dict], tt
     before = worktree_fingerprint(cwd) if mode == "write" else None
     for i, step in enumerate(route):
         name = step["backend"]
-        backend = cfg["backends"][name]
+        backend = step_backend(cfg, step)
         model = step.get("model")
-        label = f"{name}" + (f" ({model})" if model else "")
+        detail = step_detail(step)
+        label = f"{name}" + (f" ({detail})" if detail else "")
         log(f"openroute: {kind_name} -> {label} [{mode}]")
-        a = run_backend(name, backend, model, mode, prompt, cwd, ttl)
+        a = run_backend(name, backend, model, mode, prompt, cwd, ttl, step.get("agent"))
         attempts.append(a)
         if a.outcome not in ("missing", "unavailable"):
             break

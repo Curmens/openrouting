@@ -117,13 +117,19 @@
           "build"
         ]
       },
+      "agent_args": [
+        "--agent",
+        "{agent}"
+      ],
       "prompt_via": "arg",
       "output": "text",
       "limit_patterns": [
         "rate limit",
         "quota",
         "insufficient",
-        "unauthorized"
+        "unauthorized",
+        "incorrect api key",
+        "invalid api key"
       ]
     }
   },

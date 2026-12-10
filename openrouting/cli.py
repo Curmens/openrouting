@@ -85,10 +85,14 @@ def cmd_doctor(args) -> int:
     return 0 if ok else 1
 
 
+def _route_text(route: list[dict]) -> str:
+    return " -> ".join(s["backend"] + (f"({d})" if (d := runner.step_detail(s)) else "") for s in route)
+
+
 def cmd_kinds(args) -> int:
     _, cfg = _project_and_config(Path(args.cwd), create=False)
     for name, k in cfg["kinds"].items():
-        route = " -> ".join(s["backend"] + (f"({s['model']})" if s.get("model") else "") for s in k["route"])
+        route = _route_text(k["route"])
         g = " +graph" if k.get("graph") else ""
         print(f"{name:<10} {k['mode']:<5} {route}{g}")
         if k.get("description"):
@@ -144,10 +148,10 @@ def cmd_run(args) -> int:
         if args.backend not in cfg["backends"]:
             _err(f"unknown backend '{args.backend}' (known: {', '.join(cfg['backends'])})")
             return runner.EXIT_USAGE
-        model = args.model
-        if model is None:
-            model = next((s.get("model") for s in kind["route"] if s["backend"] == args.backend), None)
-        route = [{"backend": args.backend, "model": model}]
+        # Keep the agent and env of the kind's own step for this backend, if it has one.
+        same = next((s for s in kind["route"] if s["backend"] == args.backend), {})
+        model = args.model if args.model is not None else same.get("model")
+        route = [{**same, "backend": args.backend, "model": model}]
     else:
         route = [dict(s) for s in kind["route"]]
         if args.model:
@@ -163,7 +167,7 @@ def cmd_run(args) -> int:
     prompt = brief_mod.assemble(text, kind["mode"], knowledge, graph_text)
 
     if args.dry_run:
-        route_s = " -> ".join(s["backend"] + (f"({s['model']})" if s.get("model") else "") for s in route)
+        route_s = _route_text(route)
         print(f"# project: {project.id}\n# kind: {args.kind} [{kind['mode']}]\n# route: {route_s}")
         print(f"# prompt: {len(prompt.encode('utf-8'))} bytes\n")
         print(prompt)

@@ -14,9 +14,12 @@ from typing import Any
 
 # Placeholders inside backend command lists:
 #   {model_args}  -> backend.model_args with {model} filled in, or nothing when no model is set
-#   {mode_args}   -> backend.modes[<read|write>]
+#   {mode_args}   -> backend.modes[<read|write>], or backend.agent_args with {agent}
+#                    filled in when the route step sets "agent"
 #   {prompt}      -> the full prompt (only when prompt_via == "arg")
 #   {cwd}         -> the project directory
+# A route step is {"backend": name} plus optional "model", "agent" (needs the
+# backend's agent_args) and "env" (merged over the backend's env).
 DEFAULT_CONFIG: dict[str, Any] = {
     "limits": {
         # Size of the brief the caller writes (Task/Context/...); split work rather than raise it.
@@ -76,9 +79,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
                 "read": ["--agent", "plan"],
                 "write": ["--agent", "build"],
             },
+            # A route step's "agent" replaces the mode args with these.
+            "agent_args": ["--agent", "{agent}"],
             "prompt_via": "arg",
             "output": "text",
-            "limit_patterns": ["rate limit", "quota", "insufficient", "unauthorized"],
+            "limit_patterns": [
+                "rate limit", "quota", "insufficient", "unauthorized",
+                "incorrect api key", "invalid api key",
+            ],
         },
     },
     # Each kind: mode (read: may not edit or run commands; write: may), the
@@ -169,6 +177,14 @@ def validate(cfg: dict) -> None:
         for step in route:
             if step.get("backend") not in backends:
                 raise ConfigError(f"kind '{name}': unknown backend '{step.get('backend')}'")
+            if "agent" in step:
+                if not isinstance(step["agent"], str) or not step["agent"]:
+                    raise ConfigError(f"kind '{name}': a route step's agent must be a non-empty string")
+                if not backends[step["backend"]].get("agent_args"):
+                    raise ConfigError(f"kind '{name}': backend '{step['backend']}' has no agent_args, "
+                                      "so its route step cannot set agent")
+            if "env" in step and not isinstance(step["env"], dict):
+                raise ConfigError(f"kind '{name}': a route step's env must be an object")
     for name, b in backends.items():
         if not b.get("command"):
             raise ConfigError(f"backend '{name}': command is empty")
