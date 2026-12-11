@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"openrouting/internal/config"
 	"openrouting/internal/configedit"
 	"openrouting/internal/graph"
+	"openrouting/internal/ledger"
 	"openrouting/internal/ojson"
 	"openrouting/internal/projects"
 	"openrouting/internal/py"
@@ -440,44 +440,6 @@ func cmdRun(cwd string, a runArgs) (int, error) {
 	return code, nil
 }
 
-func loadRuns(paths []string) []*ojson.Object {
-	var runs []*ojson.Object
-	for _, p := range paths {
-		text, err := projects.ReadText(p)
-		if err != nil {
-			continue
-		}
-		for _, line := range py.SplitLines(text) {
-			v, err := ojson.Decode([]byte(line))
-			if err != nil {
-				continue
-			}
-			if o, ok := v.(*ojson.Object); ok {
-				runs = append(runs, o)
-			}
-		}
-	}
-	return runs
-}
-
-type group struct {
-	b, k       any
-	runs, done int
-	seconds    float64
-	tokNames   []string
-	tokens     map[string]float64
-}
-
-func number(v any) (float64, bool) {
-	if b, ok := v.(bool); ok { // Python: bool is an int
-		if b {
-			return 1, true
-		}
-		return 0, true
-	}
-	return ojson.Float(v)
-}
-
 func cmdStats(cwd string, all bool) (int, error) {
 	var paths []string
 	var scope string
@@ -493,64 +455,16 @@ func cmdStats(cwd string, all bool) (int, error) {
 		paths = []string{p.RunsPath()}
 		scope = p.ID
 	}
-	runs := loadRuns(paths)
+	runs := ledger.Load(paths)
 	if len(runs) == 0 {
 		out("no routed runs yet (%s)", scope)
 		return 0, nil
 	}
-	index := map[string]*group{}
-	var groups []*group
-	fallbacks := 0
-	for _, r := range runs {
-		b, k := r.Val("backend"), r.Val("kind")
-		key := ojson.Repr(b) + "\x00" + ojson.Repr(k)
-		g := index[key]
-		if g == nil {
-			g = &group{b: b, k: k, tokens: map[string]float64{}}
-			index[key] = g
-			groups = append(groups, g)
-		}
-		g.runs++
-		if r.Val("status") == "DONE" {
-			g.done++
-		}
-		if s, ok := number(r.Val("seconds")); ok {
-			g.seconds += s
-		}
-		if t := r.Obj("tokens"); t != nil {
-			for _, n := range t.Keys() {
-				if v, ok := number(t.Val(n)); ok {
-					if _, seen := g.tokens[n]; !seen {
-						g.tokNames = append(g.tokNames, n)
-					}
-					g.tokens[n] += v
-				}
-			}
-		}
-		if ojson.Truthy(r.Val("fallbacks")) {
-			fallbacks++
-		}
-	}
+	groups, fallbacks := ledger.Summarize(runs)
 	out("%d runs (%s); %d used a fallback", len(runs), scope, fallbacks)
 	out("%-10s %-10s %5s %5s %8s  tokens", "backend", "kind", "runs", "DONE", "minutes")
-	sort.SliceStable(groups, func(i, j int) bool {
-		bi, bj := ojson.Str(groups[i].b), ojson.Str(groups[j].b)
-		if bi != bj {
-			return bi < bj
-		}
-		return ojson.Str(groups[i].k) < ojson.Str(groups[j].k)
-	})
 	for _, g := range groups {
-		var tok []string
-		for _, n := range g.tokNames {
-			v := g.tokens[n]
-			if n == "cost_usd" {
-				tok = append(tok, n+"="+py.FloatRepr(py.Round(v, 2)))
-			} else {
-				tok = append(tok, n+"="+strconv.FormatInt(int64(v), 10))
-			}
-		}
-		out("%-10s %-10s %5d %5d %8.1f  %s", ojson.Str(g.b), ojson.Str(g.k), g.runs, g.done, g.seconds/60, strings.Join(tok, ", "))
+		out("%-10s %-10s %5d %5d %8.1f  %s", ojson.Str(g.Backend), ojson.Str(g.Kind), g.Runs, g.Done, g.Seconds/60, g.TokenText())
 	}
 	return 0, nil
 }

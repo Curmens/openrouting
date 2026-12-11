@@ -396,7 +396,7 @@ func TestBrokenConfig(t *testing.T) {
 	if !strings.Contains(d.view(), "does not load") || !strings.Contains(d.view(), "extends unknown backend") {
 		t.Fatalf("view:\n%s", d.view())
 	}
-	d.keys("2", "a", "l", "t", "d", "3", "enter", "J", "w", "4")
+	d.keys("2", "a", "l", "t", "d", "3", "enter", "J", "w", "4", "e", "p", "enter", "5", "n", "esc", "6")
 	if !strings.Contains(d.view(), "Same from the command line") {
 		t.Fatalf("help:\n%s", d.view())
 	}
@@ -409,7 +409,7 @@ func TestBrokenConfig(t *testing.T) {
 func TestViewFits(t *testing.T) {
 	d, _, _ := start(t, twoAccounts)
 	d.send(tea.WindowSizeMsg{Width: 60, Height: 20})
-	for _, tab := range []string{"1", "2", "3", "4"} {
+	for _, tab := range []string{"1", "2", "3", "4", "5", "6"} {
 		d.keys(tab)
 		v := d.m.View()
 		if !v.AltScreen {
