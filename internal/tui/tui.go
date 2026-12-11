@@ -1,7 +1,8 @@
 // Package tui is openroute's interactive terminal UI: an overview of the
-// project's config, CLI accounts (add, sign in, test, remove) and kinds' routes
-// (reorder, add, remove, change model). Every change goes through configedit,
-// so it is validated before it is written.
+// project's config, CLI accounts (add, sign in, test, remove), kinds' routes
+// (reorder, add, remove, change model), running a brief, and the project's run
+// history. Every config change goes through configedit, so it is validated
+// before it is written.
 package tui
 
 import (
@@ -57,6 +58,8 @@ type Options struct {
 	Login func(a accounts.Account, backend *ojson.Object) (*exec.Cmd, error)
 	// Exec hands the terminal to cmd and reports back when it exits (tea.ExecProcess).
 	Exec func(cmd *exec.Cmd, done tea.ExecCallback) tea.Cmd
+	// Command builds a child `openroute -C Cwd ARGS...` (the Run tab's runs and previews).
+	Command func(args ...string) (*exec.Cmd, error)
 }
 
 // Run opens the TUI and returns when the user quits.
@@ -73,10 +76,12 @@ const (
 	tabOverview = iota
 	tabAccounts
 	tabRoutes
+	tabRun
+	tabHistory
 	tabHelp
 )
 
-var tabNames = []string{"Overview", "Accounts", "Routes", "Help"}
+var tabNames = []string{"Overview", "Accounts", "Routes", "Run", "History", "Help"}
 
 // Model is the TUI state.
 type Model struct {
@@ -103,6 +108,17 @@ type Model struct {
 	focusSteps bool
 	useProject bool
 	draft      map[string][]*ojson.Object
+
+	brief      briefValues
+	briefForm  bool // the open form is the brief editor
+	runKindSel int
+	run        *runState
+	runView    bool // the Run tab shows the run's output
+	runSeq     int
+
+	runs    []*ojson.Object // this project's ledger, oldest first
+	notes   []string        // memory notes, oldest first
+	histSel int             // index into the runs, newest first
 
 	form     *huh.Form
 	formDone func() tea.Cmd
@@ -139,6 +155,9 @@ func New(opts Options) (*Model, error) {
 	}
 	if opts.Exec == nil {
 		opts.Exec = func(cmd *exec.Cmd, done tea.ExecCallback) tea.Cmd { return tea.ExecProcess(cmd, done) }
+	}
+	if opts.Command == nil {
+		opts.Command = childCommand(opts.Exe, opts.Cwd)
 	}
 	m := &Model{opts: opts, status: map[string]accounts.Status{}, testing: map[string]bool{},
 		tests: map[string]TestResult{}, draft: map[string][]*ojson.Object{}, width: 100, height: 30}
@@ -184,6 +203,7 @@ func (m *Model) reload() {
 		return
 	}
 	m.project = p
+	m.reloadHistory()
 	s, err := configedit.Open(p.ConfigPath())
 	if err != nil {
 		m.loadErr = err
@@ -201,6 +221,7 @@ func (m *Model) reload() {
 	m.kinds = cfg.Obj("kinds").Keys()
 	m.acctSel = clamp(m.acctSel, len(m.accts))
 	m.kindSel = clamp(m.kindSel, len(m.kinds))
+	m.runKindSel = clamp(m.runKindSel, len(m.kinds))
 	m.clis = map[string]bool{}
 	for _, c := range accounts.CLIs {
 		_, err := exec.LookPath(c.Exe)
@@ -241,6 +262,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.sizeRunView()
+	case runPollMsg:
+		return m, m.onRunPoll(msg)
 	case statusMsg:
 		m.checking = false
 		m.status = msg
@@ -261,8 +285,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	if m.form != nil {
 		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "esc" {
-			m.form, m.formDone = nil, nil
-			m.say(false, "cancelled")
+			m.closeForm()
 			return m, nil
 		}
 		f, cmd := m.form.Update(msg)
@@ -270,11 +293,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch m.form.State {
 		case huh.StateCompleted:
 			done := m.formDone
-			m.form, m.formDone = nil, nil
+			m.form, m.formDone, m.briefForm = nil, nil, false
 			return m, done()
 		case huh.StateAborted:
-			m.form, m.formDone = nil, nil
-			m.say(false, "cancelled")
+			m.closeForm()
 			return m, nil
 		}
 		return m, cmd
@@ -290,13 +312,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch key {
 	case "ctrl+c":
+		m.run.stop(3 * time.Second)
 		return m, tea.Quit
 	case "q":
-		if len(m.draft) > 0 && !m.quitArm {
-			m.quitArm = true
-			m.say(true, "unsaved route changes: press q again to quit without them, or w to save")
-			return m, nil
+		if !m.quitArm {
+			switch {
+			case m.run.running():
+				m.quitArm = true
+				m.say(true, "a run is in progress: press q again to stop it and quit")
+				return m, nil
+			case len(m.draft) > 0:
+				m.quitArm = true
+				m.say(true, "unsaved route changes: press q again to quit without them, or w to save")
+				return m, nil
+			}
 		}
+		m.run.stop(3 * time.Second)
 		return m, tea.Quit
 	case "tab":
 		m.tab = (m.tab + 1) % len(tabNames)
@@ -304,7 +335,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "shift+tab":
 		m.tab = (m.tab + len(tabNames) - 1) % len(tabNames)
 		return m, nil
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5", "6":
 		m.tab = int(key[0] - '1')
 		return m, nil
 	case "r":
@@ -317,6 +348,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.accountKey(key)
 	case tabRoutes:
 		return m, m.routeKey(key)
+	case tabRun:
+		return m, m.runTabKey(key)
+	case tabHistory:
+		return m, m.historyKey(key)
 	}
 	return m, nil
 }
@@ -387,14 +422,29 @@ func (m *Model) accountKey(key string) tea.Cmd {
 }
 
 func (m *Model) openForm(f *huh.Form, done func() tea.Cmd) tea.Cmd {
+	return m.openFormWidth(f, 76, done)
+}
+
+func (m *Model) openFormWidth(f *huh.Form, maxWidth int, done func() tea.Cmd) tea.Cmd {
 	w := m.width - 4
-	if w > 76 {
-		w = 76
+	if w > maxWidth {
+		w = maxWidth
 	}
 	m.form = f.WithShowHelp(true).WithWidth(w)
 	m.formDone = done
 	m.flash = ""
 	return m.form.Init()
+}
+
+// closeForm drops the open form; the brief editor keeps what was typed.
+func (m *Model) closeForm() {
+	m.form, m.formDone = nil, nil
+	if m.briefForm {
+		m.briefForm = false
+		m.say(false, "brief kept as typed")
+		return
+	}
+	m.say(false, "cancelled")
 }
 
 type addValues struct {
@@ -709,7 +759,11 @@ func (m *Model) View() tea.View {
 	switch {
 	case m.form != nil:
 		b.WriteString(m.form.View())
-		b.WriteString("\n" + sDim.Render("esc cancel"))
+		if m.briefForm {
+			b.WriteString("\n" + m.briefSize() + "\n" + sDim.Render("esc closes the editor and keeps what you typed"))
+		} else {
+			b.WriteString("\n" + sDim.Render("esc cancel"))
+		}
 	case m.loadErr != nil && m.tab != tabHelp:
 		b.WriteString(sBad.Render("The config does not load: "+m.loadErr.Error()) + "\n\n")
 		b.WriteString("Fix the file and press r to reload, or see `openroute doctor`.\n")
@@ -721,6 +775,10 @@ func (m *Model) View() tea.View {
 			b.WriteString(m.viewAccounts())
 		case tabRoutes:
 			b.WriteString(m.viewRoutes())
+		case tabRun:
+			b.WriteString(m.viewRun())
+		case tabHistory:
+			b.WriteString(m.viewHistory())
 		case tabHelp:
 			b.WriteString(helpText)
 		}
@@ -742,8 +800,18 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) hints() string {
-	common := "tab/1-4 switch · r reload · q quit"
+	common := "tab/1-6 switch · r reload · q quit"
 	switch m.tab {
+	case tabRun:
+		switch {
+		case m.runView && m.run.running():
+			return "c cancel · ↑↓ pgup/pgdn scroll · esc back · " + common
+		case m.runView && m.run != nil:
+			return "↑↓ pgup/pgdn scroll · esc back · " + common
+		}
+		return "e brief · ↑↓ kind · enter run · p preview · o output · x clear · " + common
+	case tabHistory:
+		return "↑↓ select · n add a memory note · " + common
 	case tabAccounts:
 		return "↑↓ select · a add · l sign in · t test · d remove · s status · " + common
 	case tabRoutes:
@@ -977,8 +1045,8 @@ func (m *Model) viewRoutes() string {
 }
 
 const helpText = `Keys
-  tab, shift+tab, 1-4   switch tabs          r   reload the config files
-  q                     quit                 ctrl+c  quit at once
+  tab, shift+tab, 1-6   switch tabs          r   reload the config files
+  q                     quit                 ctrl+c  quit at once (stops a run)
 
 Accounts
   a  add an account: a backend that runs claude or codex with its own login
@@ -996,9 +1064,23 @@ Routes
   route replaces the global one for that kind. w saves (checked first),
   u discards. To drop a project's own route: openroute route reset KIND --project
 
+Run
+  e  write the brief: Task, Context (optional), Done when, Budget, Evidence
+     required; the size is checked against the limits as you type
+  ↑↓ choose the kind; its route and each backend's sign-in status show beside it
+  p  preview the prompt (openroute run KIND --dry-run; nothing is sent)
+  enter  run it (write-mode kinds ask first); the output shows as it arrives,
+     including fallbacks and the final STATUS. c cancels, esc goes back,
+     o shows the last output again. Runs are logged like any other run.
+
+History
+  This project's runs, newest first, with the same totals as openroute stats.
+  n adds a memory note (openroute remember); the newest go with every brief.
+
 Same from the command line
   openroute account list | add | login | test | remove
   openroute route show | set | add | remove | move | reset
+  openroute run KIND · openroute stats · openroute remember NOTE
 `
 
 // Errorf is a usage error from the TUI command.

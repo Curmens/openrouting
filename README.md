@@ -97,11 +97,23 @@ keyboard-driven UI for the current project:
   where it is set, which CLIs are installed and how many logins are signed in.
 - **Accounts**: every backend with its CLI, login folder and sign-in status.
   `a` adds an account (a form asks for the CLI, name, login folder, routes,
-  model, and whether to save it globally or for this project only), `l` signs in (the CLI's own login runs in the terminal, then you come
-  back), `t` sends a tiny read-only test brief, `d` removes one.
+  model, and whether to save it globally or for this project only), `l` signs
+  in (the CLI's own login runs in the terminal, then you come back), `t` sends
+  a tiny read-only test brief, `d` removes one.
 - **Routes**: pick a kind and edit its steps: `J`/`K` reorder, `a` add, `m`
   change the model, `d` remove. `p` switches between the global config and the
   project's; `w` saves after checking that the result loads, `u` discards.
+- **Run**: `e` opens a form for the brief (Task, Context, Done when, Budget,
+  Evidence required) with its size checked against the limits as you type.
+  Pick a kind with the arrow keys to see its route and each backend's sign-in
+  status. `p` previews the prompt (`run --dry-run`, nothing is sent); `enter`
+  runs it, asking first for write-mode kinds. The output shows as it arrives,
+  including each fallback and the final STATUS; `c` cancels, `esc` goes back
+  and `o` shows the last output again. Each run goes through `openroute run`
+  in a child process, so it is checked, routed and logged exactly like a
+  scripted run.
+- **History**: this project's runs, newest first, with the totals that
+  `openroute stats` prints; `n` adds a memory note (`openroute remember`).
 - **Help**: the keys, and the matching commands.
 
 When stdin or stdout is not a terminal (scripts, agents), `openroute` alone
