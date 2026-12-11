@@ -10,6 +10,9 @@
     "enabled": true,
     "budget": 800
   },
+  "prompt": {
+    "context": "small"
+  },
   "backends": {
     "claude": {
       "description": "Claude Code CLI (Claude subscription or API key)",
