@@ -12,6 +12,8 @@ import type * as main$0 from "../../../../../openrouting/desktop/models.js";
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "login:done": main$0.LoginDone;
+            "login:output": main$0.LoginOutput;
             "run:done": main$0.RunDone;
             "run:output": main$0.RunOutput;
         }

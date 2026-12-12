@@ -27,6 +27,9 @@ func main() {
 			application.NewService(&ProjectsService{}),
 			application.NewService(&HistoryService{}),
 			application.NewService(NewRunService()),
+			application.NewService(&AccountsService{}),
+			application.NewService(&RoutesService{}),
+			application.NewService(NewLoginService()),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

@@ -10,6 +10,43 @@ export interface AccountInfo {
     "Tool": string;
 }
 
+export interface AccountRow {
+    "Name": string;
+    "CLI": string;
+    "Login": string;
+    "Source": string;
+    "Description": string;
+    "Extends": string;
+    "Kinds": string[] | null;
+    "CanSignIn": boolean;
+    "Removable": boolean;
+}
+
+export interface AccountStatus {
+    "State": string;
+    "Detail": string;
+    "SignedIn": boolean;
+}
+
+export interface AccountsView {
+    "Accounts": AccountRow[] | null;
+    "CLIs": CLIChoice[] | null;
+    "Kinds": string[] | null;
+    "Project": string;
+    "GlobalPath": string;
+    "ProjectPath": string;
+}
+
+export interface AddRequest {
+    "CLI": string;
+    "Name": string;
+    "Dir": string;
+    "Description": string;
+    "Model": string;
+    "Kinds": string[] | null;
+    "Project": boolean;
+}
+
 export interface BriefCheck {
     "Bytes": number;
     "Warn": number;
@@ -25,6 +62,11 @@ export interface BriefFields {
     "Evidence": string;
 }
 
+export interface CLIChoice {
+    "Name": string;
+    "DefaultDir": string;
+}
+
 export interface KindInfo {
     "Name": string;
     "Description": string;
@@ -32,11 +74,55 @@ export interface KindInfo {
     "Route": StepInfo[] | null;
 }
 
+export interface LoginDone {
+    "ID": number;
+    "Code": number;
+    "Error": string;
+    "Status": string;
+    "SignedIn": boolean;
+    "Cancelled": boolean;
+}
+
+export interface LoginOutput {
+    "ID": number;
+    "Lines": RunLine[] | null;
+}
+
+export interface LoginStarted {
+    "ID": number;
+    "Command": string;
+    "Login": string;
+}
+
 export interface ProjectInfo {
     "ID": string;
     "Name": string;
     "Root": string;
     "Runs": number;
+}
+
+export interface RouteKind {
+    "Name": string;
+    "Mode": string;
+    "Description": string;
+    "Source": string;
+    "Steps": RouteStep[] | null;
+    "GlobalSets": boolean;
+    "ProjectSets": boolean;
+}
+
+export interface RouteStep {
+    "Backend": string;
+    "Model": string;
+    "Agent": string;
+    "Text": string;
+    "Env": boolean;
+}
+
+export interface RoutesView {
+    "Kinds": RouteKind[] | null;
+    "Backends": string[] | null;
+    "Project": string;
 }
 
 export interface RunDone {
@@ -100,10 +186,27 @@ export interface SessionUsage {
     "Output": number;
 }
 
+export interface StepEdit {
+    "From": number;
+    "Backend": string;
+    "Model": string;
+}
+
 export interface StepInfo {
     "Backend": string;
     "Model": string;
     "Text": string;
+}
+
+export interface TestResult {
+    "Backend": string;
+    "Model": string;
+    "Outcome": string;
+    "Status": string;
+    "Reason": string;
+    "Seconds": number;
+    "Tokens": number;
+    "Code": number;
 }
 
 export interface UsageQuery {
