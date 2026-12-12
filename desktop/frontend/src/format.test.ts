@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatCompact, formatCount, formatDate } from './format'
+import { errorText, formatCompact, formatCount, formatDate } from './format'
 
 describe('formatCount', () => {
   it('uses en-US thousands separators', () => {
@@ -27,5 +27,16 @@ describe('formatDate', () => {
 
   it('accepts custom formatting options', () => {
     expect(formatDate('2026-12-11', { month: 'long', year: 'numeric' })).toBe('December 2026')
+  })
+})
+
+describe('errorText', () => {
+  it('drops the RuntimeError prefix from binding errors', () => {
+    expect(errorText(new Error("RuntimeError: backend 'claude-2' already exists (project)"))).toBe("backend 'claude-2' already exists (project)")
+    expect(errorText("RuntimeError: unknown kind 'nope'")).toBe("unknown kind 'nope'")
+  })
+  it('keeps other messages whole', () => {
+    expect(errorText('kind needs at least one route step')).toBe('kind needs at least one route step')
+    expect(errorText(new Error('Error: busy'))).toBe('busy')
   })
 })

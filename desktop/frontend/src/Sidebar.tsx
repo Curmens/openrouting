@@ -65,6 +65,12 @@ export default function Sidebar({ page, onPage, projectID, onProject }: SidebarP
           <button type="button" aria-current={page === 'history' ? 'page' : undefined} onClick={() => onPage('history')}>
             History
           </button>
+          <button type="button" aria-current={page === 'accounts' ? 'page' : undefined} onClick={() => onPage('accounts')}>
+            Accounts
+          </button>
+          <button type="button" aria-current={page === 'routes' ? 'page' : undefined} onClick={() => onPage('routes')}>
+            Routes
+          </button>
         </nav>
       </div>
     </aside>
