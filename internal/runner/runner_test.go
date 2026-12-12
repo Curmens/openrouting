@@ -9,7 +9,24 @@ import (
 	"time"
 
 	"openrouting/internal/config"
+	"openrouting/internal/ojson"
 )
+
+func TestParseOutputUsageRegex(t *testing.T) {
+	backend := ojson.NewObject()
+	backend.Set("usage_regex", `tokens used:?\s*([0-9][0-9,]*)`)
+	for name, stderr := range map[string]string{
+		"colored": "\x1b[1mtokens used\x1b[0m\n\x1b[2m6,294\x1b[0m\n",
+		"plain":   "tokens used\n6,294\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, tokens, _ := ParseOutput(backend, "", stderr)
+			if got := tokens.Val("total"); got != int64(6294) {
+				t.Fatalf("total = %v, want 6294", got)
+			}
+		})
+	}
+}
 
 func TestOpencodeAuthErrorIsLimit(t *testing.T) {
 	o := config.Defaults().Obj("backends").Obj("opencode")

@@ -10,11 +10,44 @@ export interface AccountInfo {
     "Tool": string;
 }
 
+export interface BriefCheck {
+    "Bytes": number;
+    "Warn": number;
+    "Max": number;
+    "Problem": string;
+}
+
+export interface BriefFields {
+    "Task": string;
+    "Context": string;
+    "DoneWhen": string;
+    "Budget": string;
+    "Evidence": string;
+}
+
+export interface KindInfo {
+    "Name": string;
+    "Description": string;
+    "Mode": string;
+    "Route": StepInfo[] | null;
+}
+
 export interface ProjectInfo {
     "ID": string;
     "Name": string;
     "Root": string;
     "Runs": number;
+}
+
+export interface RunDone {
+    "ID": number;
+    "Code": number;
+    "Meaning": string;
+    "Status": string;
+    "Error": string;
+    "Seconds": number;
+    "Cancelled": boolean;
+    "Preview": boolean;
 }
 
 export interface RunInfo {
@@ -33,6 +66,26 @@ export interface RunInfo {
     "Fallbacks": string[] | null;
 }
 
+export interface RunLine {
+    "Text": string;
+    "Stderr": boolean;
+}
+
+export interface RunOutput {
+    "ID": number;
+    "Lines": RunLine[] | null;
+}
+
+export interface RunSnapshot {
+    "ID": number;
+    "Root": string;
+    "Kind": string;
+    "Started": string;
+    "Preview": boolean;
+    "Lines": RunLine[] | null;
+    "Done": RunDone | null;
+}
+
 export interface SessionUsage {
     "Account": string;
     "Tool": string;
@@ -45,6 +98,12 @@ export interface SessionUsage {
     "CacheWrite": number;
     "CacheRead": number;
     "Output": number;
+}
+
+export interface StepInfo {
+    "Backend": string;
+    "Model": string;
+    "Text": string;
 }
 
 export interface UsageQuery {

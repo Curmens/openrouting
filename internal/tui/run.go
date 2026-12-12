@@ -6,16 +6,10 @@ package tui
 // line); the TUI shows the child's output as it arrives.
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
-	"regexp"
-	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/viewport"
@@ -26,7 +20,7 @@ import (
 	"openrouting/internal/brief"
 	"openrouting/internal/configedit"
 	"openrouting/internal/ojson"
-	"openrouting/internal/runner"
+	"openrouting/internal/runproc"
 )
 
 // briefValues are the brief's fields as typed in the Run tab.
@@ -51,31 +45,15 @@ func (b *briefValues) text() string {
 
 func (b *briefValues) empty() bool { return b.text() == "" }
 
-// runLine is one line of the child's output.
-type runLine struct {
-	text   string
-	stderr bool
-}
-
-// runState is one child run (or prompt preview). The reader goroutines add
-// lines under mu; the TUI takes them on each poll.
+// runState holds the TUI state of one child run or prompt preview.
 type runState struct {
 	id      int
 	kind    string
 	route   string
 	preview bool
-	cmd     *exec.Cmd
-	start   time.Time
-	done    chan struct{} // closed when the child has exited
+	proc    *runproc.Proc
 
-	mu       sync.Mutex
-	pending  []runLine
-	exited   bool
-	exitCode int
-	exitErr  error
-
-	// TUI side.
-	lines     []runLine
+	lines     []runproc.Line
 	rendered  []string
 	finished  bool
 	elapsed   time.Duration
@@ -91,78 +69,21 @@ func pollRun(id int) tea.Cmd {
 	return tea.Tick(100*time.Millisecond, func(time.Time) tea.Msg { return runPollMsg{id} })
 }
 
-func (rs *runState) add(l runLine) {
-	rs.mu.Lock()
-	rs.pending = append(rs.pending, l)
-	rs.mu.Unlock()
-}
-
-// take returns the lines that arrived since the last call and whether the child has exited.
-func (rs *runState) take() ([]runLine, bool) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	lines := rs.pending
-	rs.pending = nil
-	return lines, rs.exited
-}
-
-func (rs *runState) running() bool { return rs != nil && !rs.finished }
+// Keep the run active until the final poll has consumed its output.
+func (rs *runState) running() bool { return rs != nil && rs.proc != nil && !rs.finished }
 
 // interrupt asks the child to stop: it stops its backend and exits 130.
 func (rs *runState) interrupt() {
-	if !rs.running() || rs.cmd.Process == nil {
-		return
+	if rs.running() {
+		rs.proc.Interrupt()
+		rs.cancelled = rs.proc.Cancelled()
 	}
-	rs.cancelled = true
-	if runtime.GOOS == "windows" {
-		_ = rs.cmd.Process.Kill()
-		return
-	}
-	_ = rs.cmd.Process.Signal(os.Interrupt)
 }
 
 // stop interrupts the child and waits up to d for it, then kills it.
 func (rs *runState) stop(d time.Duration) {
-	if !rs.running() {
-		return
-	}
-	rs.interrupt()
-	select {
-	case <-rs.done:
-	case <-time.After(d):
-		_ = rs.cmd.Process.Kill()
-	}
-}
-
-var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]`)
-
-// cleanLine drops terminal escapes and control characters from a line.
-func cleanLine(s string) string {
-	s = strings.TrimRight(s, "\r\n")
-	s = ansiRE.ReplaceAllString(s, "")
-	if i := strings.LastIndex(s, "\r"); i >= 0 {
-		s = s[i+1:]
-	}
-	s = strings.ReplaceAll(s, "\t", "    ")
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, s)
-}
-
-func readLines(r io.Reader, stderr bool, rs *runState, wg *sync.WaitGroup) {
-	defer wg.Done()
-	br := bufio.NewReaderSize(r, 64*1024)
-	for {
-		s, err := br.ReadString('\n')
-		if s != "" {
-			rs.add(runLine{cleanLine(s), stderr})
-		}
-		if err != nil {
-			return
-		}
+	if rs.running() {
+		rs.proc.Stop(d)
 	}
 }
 
@@ -354,44 +275,18 @@ func (m *Model) startRun(preview bool) tea.Cmd {
 		args = append(args, "--dry-run")
 	}
 	cmd, err := m.opts.Command(args...)
+	var proc *runproc.Proc
 	if err == nil {
-		cmd.Stdin = strings.NewReader(m.brief.text())
-	}
-	var stdout, stderr io.ReadCloser
-	if err == nil {
-		stdout, err = cmd.StdoutPipe()
-	}
-	if err == nil {
-		stderr, err = cmd.StderrPipe()
-	}
-	if err == nil {
-		err = cmd.Start()
+		proc, err = runproc.Start(cmd, m.brief.text())
 	}
 	if err != nil {
 		m.say(true, "could not start openroute: %v", err)
 		return nil
 	}
 	m.runSeq++
-	rs := &runState{id: m.runSeq, kind: kind, preview: preview, cmd: cmd, start: time.Now(), done: make(chan struct{}),
+	rs := &runState{id: m.runSeq, kind: kind, preview: preview, proc: proc,
 		route: routeLine(configedit.Steps(m.cfg.Obj("kinds").Obj(kind).Val("route"))), vp: viewport.New()}
 	rs.vp.SoftWrap = true
-	go func() {
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go readLines(stdout, false, rs, &wg)
-		go readLines(stderr, true, rs, &wg)
-		wg.Wait()
-		err := cmd.Wait()
-		code := 0
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			code, err = ee.ExitCode(), nil
-		}
-		rs.mu.Lock()
-		rs.exited, rs.exitCode, rs.exitErr = true, code, err
-		rs.mu.Unlock()
-		close(rs.done)
-	}()
 	m.run, m.runView = rs, true
 	m.sizeRunView()
 	m.flash = ""
@@ -404,7 +299,7 @@ func (m *Model) onRunPoll(msg runPollMsg) tea.Cmd {
 	if rs == nil || msg.id != rs.id || rs.finished {
 		return nil
 	}
-	lines, exited := rs.take()
+	lines, exited := rs.proc.Take()
 	if len(lines) > 0 {
 		// Runs follow new output; a preview stays at the top of the prompt.
 		follow := !rs.preview && (rs.vp.AtBottom() || len(rs.lines) == 0)
@@ -417,13 +312,12 @@ func (m *Model) onRunPoll(msg runPollMsg) tea.Cmd {
 			rs.vp.GotoBottom()
 		}
 	}
-	rs.elapsed = time.Since(rs.start)
+	rs.elapsed = rs.proc.Elapsed()
 	if !exited {
 		return pollRun(rs.id)
 	}
-	rs.mu.Lock()
-	rs.code, rs.err = rs.exitCode, rs.exitErr
-	rs.mu.Unlock()
+	rs.code, rs.err = rs.proc.Result()
+	rs.cancelled = rs.proc.Cancelled()
 	rs.finished = true
 	switch {
 	case rs.err != nil:
@@ -439,55 +333,20 @@ func (m *Model) onRunPoll(msg runPollMsg) tea.Cmd {
 	return nil
 }
 
-// exitMeaning explains openroute's exit codes.
-func exitMeaning(code int, cancelled bool) string {
-	switch code {
-	case 0:
-		return "done"
-	case runner.ExitUsage:
-		return "brief or config problem"
-	case runner.ExitNoStatus:
-		return "no STATUS report"
-	case runner.ExitAllUnavailable:
-		return "every backend was unavailable"
-	case runner.ExitTimeout:
-		return "time limit reached"
-	case runner.ExitInterrupted:
-		return "cancelled"
-	case -1:
-		if cancelled {
-			return "cancelled"
-		}
-		return "killed"
-	}
-	return fmt.Sprintf("exit code %d", code)
-}
-
-// stdoutStatus is the STATUS the backend reported, or "".
-func (rs *runState) stdoutStatus() string {
-	var b strings.Builder
-	for _, l := range rs.lines {
-		if !l.stderr {
-			b.WriteString(l.text + "\n")
-		}
-	}
-	return brief.StatusOf(b.String())
-}
-
 func (m *Model) runSummary() string { return m.run.kind + ": " + m.run.result() }
 
 // result is "exit N, meaning[, STATUS X] (time)".
 func (rs *runState) result() string {
-	s := fmt.Sprintf("exit %d, %s", rs.code, exitMeaning(rs.code, rs.cancelled))
-	if st := rs.stdoutStatus(); st != "" {
+	s := fmt.Sprintf("exit %d, %s", rs.code, runproc.ExitMeaning(rs.code, rs.cancelled))
+	if st := runproc.StatusOf(rs.lines); st != "" {
 		s += ", STATUS " + st
 	}
 	return s + fmt.Sprintf(" (%s)", rs.elapsed.Round(time.Second))
 }
 
-func styleRunLine(l runLine) string {
-	t := l.text
-	if !l.stderr {
+func styleRunLine(l runproc.Line) string {
+	t := l.Text
+	if !l.Stderr {
 		if st := brief.StatusOf(t); st == "DONE" {
 			return sGood.Bold(true).Render(t)
 		} else if st != "" {
