@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=openroute
+Comment=Route coding briefs to agent CLIs
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/openroute %u
+Terminal=false
+Type=Application
+Icon=openroute
+Categories=Utility;
+StartupWMClass=openroute
+
+ 
