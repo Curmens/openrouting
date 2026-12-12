@@ -187,6 +187,11 @@ func ResolveExtends(backends *ojson.Object) (*ojson.Object, error) {
 
 // Validate checks kinds and backends.
 func Validate(cfg *ojson.Object) error {
+	if prompt := cfg.Obj("prompt"); prompt != nil {
+		if context, has := prompt.Get("context"); has && context != "small" && context != "large" {
+			return &Error{"prompt.context must be small or large"}
+		}
+	}
 	backends := cfg.Obj("backends")
 	kinds := cfg.Obj("kinds")
 	for _, name := range kinds.Keys() {

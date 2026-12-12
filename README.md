@@ -175,6 +175,8 @@ On timeout the whole process tree is killed (`taskkill /T` on Windows,
 process group on POSIX). A run started from inside a routed run is refused
 (`OPENROUTING_DEPTH`), so agents can't recurse into each other.
 
+Projects can set `prompt.context` to `"large"` in `config.json` to allow whole-file reads when needed; the default is `"small"`. For example: `{"prompt": {"context": "large"}}`.
+
 ### Exit codes
 
 | code | meaning |

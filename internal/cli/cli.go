@@ -384,7 +384,12 @@ func cmdRun(cwd string, a runArgs) (int, error) {
 		}
 	}
 	mode := ojson.Str(kind.Val("mode"))
-	prompt := brief.Assemble(text, mode, knowledge, graphText)
+	pcfg := cfg.Obj("prompt")
+	context := ""
+	if pcfg != nil {
+		context = ojson.Str(pcfg.Val("context"))
+	}
+	prompt := brief.Assemble(text, mode, knowledge, graphText, context)
 
 	if a.dryRun {
 		out("# project: %s\n# kind: %s [%s]\n# route: %s", project.ID, a.kind, mode, routeString(route))

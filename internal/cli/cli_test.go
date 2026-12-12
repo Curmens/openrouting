@@ -161,23 +161,49 @@ func TestBriefSizeLimits(t *testing.T) {
 }
 
 func TestBriefReadModeRuleAndOrder(t *testing.T) {
-	p := brief.Assemble(goodBrief, "read", "## Project knowledge: a\nK", "## Code graph\nG")
+	p := brief.Assemble(goodBrief, "read", "## Project knowledge: a\nK", "## Code graph\nG", "")
 	if !strings.Contains(p, "read-only run") {
 		t.Fatal("no read rule")
 	}
 	if !(strings.Index(p, "Project knowledge") < strings.Index(p, "## Brief") && strings.Index(p, "## Brief") < strings.Index(p, "## Code graph")) {
 		t.Fatal("wrong order")
 	}
-	if strings.Contains(brief.Assemble(goodBrief, "write", "", ""), "read-only run") {
+	if strings.Contains(brief.Assemble(goodBrief, "write", "", "", ""), "read-only run") {
 		t.Fatal("read rule in write mode")
 	}
 }
 
 func TestBriefNoAttributionRule(t *testing.T) {
 	for _, mode := range []string{"read", "write"} {
-		if !strings.Contains(brief.Assemble(goodBrief, mode, "", ""), "No attribution") {
+		if !strings.Contains(brief.Assemble(goodBrief, mode, "", "", ""), "No attribution") {
 			t.Fatalf("no attribution rule in %s mode", mode)
 		}
+	}
+}
+
+func TestBriefContextRules(t *testing.T) {
+	small := brief.Assemble(goodBrief, "write", "", "", "")
+	if !strings.Contains(small, brief.ContextRuleSmall) {
+		t.Fatal("default prompt lacks small context rule")
+	}
+	if !strings.Contains(small, "broadly.\n"+brief.ContextRuleSmall+"\n- Keep command output short") {
+		t.Fatal("context rule is not a bullet in the rules list")
+	}
+	large := brief.Assemble(goodBrief, "write", "", "", "large")
+	if !strings.Contains(large, brief.ContextRuleLarge) || strings.Contains(large, brief.ContextRuleSmall) {
+		t.Fatal("large prompt has incorrect context rule")
+	}
+}
+
+func TestValidatePromptContext(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Obj("prompt").Set("context", "huge")
+	if err := config.Validate(cfg); err == nil || err.Error() != "prompt.context must be small or large" {
+		t.Fatalf("invalid context error = %v", err)
+	}
+	cfg.Obj("prompt").Set("context", "large")
+	if err := config.Validate(cfg); err != nil {
+		t.Fatalf("large context rejected: %v", err)
 	}
 }
 
