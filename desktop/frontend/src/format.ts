@@ -17,3 +17,10 @@ export function formatDate(iso: string, opts?: Intl.DateTimeFormatOptions): stri
   const formatted = new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' }).format(date)
   return opts ? formatted : formatted.replace(',', '')
 }
+
+// errorText is a failed binding call's message without the RuntimeError
+// prefix the Wails runtime adds.
+export function errorText(cause: unknown): string {
+  const text = cause instanceof Error ? cause.message : String(cause)
+  return text.replace(/^(Runtime)?Error:\s*/, '')
+}
