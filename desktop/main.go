@@ -18,6 +18,7 @@ func main() {
 		os.Exit(cli.Main(os.Args[1:]))
 	}
 
+	fixPath()
 	app := application.New(application.Options{
 		Name:        "openroute",
 		Description: "Route coding briefs to agent CLIs",
@@ -25,6 +26,7 @@ func main() {
 			application.NewService(NewUsageService()),
 			application.NewService(&ProjectsService{}),
 			application.NewService(&HistoryService{}),
+			application.NewService(NewRunService()),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),

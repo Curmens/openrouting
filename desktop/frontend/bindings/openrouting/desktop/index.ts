@@ -3,18 +3,28 @@
 
 import * as HistoryService from "./historyservice.js";
 import * as ProjectsService from "./projectsservice.js";
+import * as RunService from "./runservice.js";
 import * as UsageService from "./usageservice.js";
 export {
     HistoryService,
     ProjectsService,
+    RunService,
     UsageService
 };
 
 export type {
     AccountInfo,
+    BriefCheck,
+    BriefFields,
+    KindInfo,
     ProjectInfo,
+    RunDone,
     RunInfo,
+    RunLine,
+    RunOutput,
+    RunSnapshot,
     SessionUsage,
+    StepInfo,
     UsageQuery,
     UsageReport
 } from "./models.js";

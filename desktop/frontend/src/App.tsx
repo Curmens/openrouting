@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react'
 import Sidebar from './Sidebar'
 import UsagePage from './pages/UsagePage'
 import HistoryPage from './pages/HistoryPage'
+import RunPage from './pages/RunPage'
 
-export type Page = 'usage' | 'history'
+export type Page = 'run' | 'usage' | 'history'
 
 export default function App() {
-  const [page, setPage] = useState<Page>(() =>
-    localStorage.getItem('openroute.page') === 'history' ? 'history' : 'usage',
-  )
+  const [page, setPage] = useState<Page>(() => {
+    const saved = localStorage.getItem('openroute.page')
+    return saved === 'run' || saved === 'history' ? saved : 'usage'
+  })
   const [projectID, setProjectID] = useState(() => localStorage.getItem('openroute.project') ?? '')
 
   useEffect(() => {
@@ -24,10 +26,12 @@ export default function App() {
       <Sidebar page={page} onPage={setPage} projectID={projectID} onProject={setProjectID} />
       <main className="main">
         <header className="main-header">
-          <h1>{page === 'usage' ? 'Usage' : 'History'}</h1>
+          <h1>{page === 'run' ? 'Run' : page === 'usage' ? 'Usage' : 'History'}</h1>
         </header>
         <div className="page-area">
-          {page === 'usage' ? <UsagePage projectID={projectID} /> : <HistoryPage projectID={projectID} />}
+          {page === 'run' && <RunPage projectID={projectID} />}
+          {page === 'usage' && <UsagePage projectID={projectID} />}
+          {page === 'history' && <HistoryPage projectID={projectID} />}
         </div>
       </main>
     </div>

@@ -56,6 +56,9 @@ export default function Sidebar({ page, onPage, projectID, onProject }: SidebarP
           {error && <p className="sidebar-error" role="status">{error}</p>}
         </div>
         <nav className="sidebar-nav" aria-label="Pages">
+          <button type="button" aria-current={page === 'run' ? 'page' : undefined} onClick={() => onPage('run')}>
+            New run
+          </button>
           <button type="button" aria-current={page === 'usage' ? 'page' : undefined} onClick={() => onPage('usage')}>
             Usage
           </button>
