@@ -382,6 +382,13 @@ func execute(argv []string, stdin *string, cwd string, ttl int, env []string, ec
 
 var regexCache sync.Map
 
+var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]`)
+
+// StripANSI removes terminal escape sequences.
+func StripANSI(s string) string {
+	return ansiRE.ReplaceAllString(s, "")
+}
+
 // ParseOutput returns (resultText, tokens, backendSaysError).
 func ParseOutput(backend *ojson.Object, stdout, stderr string) (string, *ojson.Object, bool) {
 	tokens := ojson.NewObject()
@@ -440,7 +447,7 @@ func ParseOutput(backend *ojson.Object, stdout, stderr string) (string, *ojson.O
 			regexCache.Store(pat, r)
 		}
 		if re != nil {
-			matches := re.FindAllStringSubmatch(stdout+"\n"+stderr, -1)
+			matches := re.FindAllStringSubmatch(StripANSI(stdout+"\n"+stderr), -1)
 			if len(matches) > 0 {
 				last := matches[len(matches)-1]
 				s := last[0]
@@ -457,7 +464,7 @@ func ParseOutput(backend *ojson.Object, stdout, stderr string) (string, *ojson.O
 }
 
 func limitHit(backend *ojson.Object, texts ...string) string {
-	blob := strings.ToLower(strings.Join(texts, "\n"))
+	blob := strings.ToLower(StripANSI(strings.Join(texts, "\n")))
 	for _, pat := range strList(backend.Val("limit_patterns")) {
 		if strings.Contains(blob, strings.ToLower(pat)) {
 			return pat
