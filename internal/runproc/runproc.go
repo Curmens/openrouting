@@ -41,6 +41,25 @@ type Proc struct {
 // Start runs cmd with stdin as its input and collects both output streams.
 func Start(cmd *exec.Cmd, stdin string) (*Proc, error) {
 	cmd.Stdin = strings.NewReader(stdin)
+	return start(cmd, false)
+}
+
+// StartInteractive starts cmd with a pipe to its stdin, for prompts that wait for input.
+// Output text that does not end in a newline is delivered as a line as soon as it is read.
+func StartInteractive(cmd *exec.Cmd) (*Proc, io.WriteCloser, error) {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := start(cmd, true)
+	if err != nil {
+		_ = stdin.Close()
+		return nil, nil, err
+	}
+	return p, stdin, nil
+}
+
+func start(cmd *exec.Cmd, interactive bool) (*Proc, error) {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -54,11 +73,15 @@ func Start(cmd *exec.Cmd, stdin string) (*Proc, error) {
 		return nil, err
 	}
 	p := &Proc{process: cmd.Process, start: time.Now(), done: make(chan struct{})}
+	read := p.readLines
+	if interactive {
+		read = p.readChunks
+	}
 	go func() {
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go p.readLines(stdout, false, &wg)
-		go p.readLines(stderr, true, &wg)
+		go read(stdout, false, &wg)
+		go read(stderr, true, &wg)
 		wg.Wait()
 		err := cmd.Wait()
 		end := time.Now()
@@ -81,15 +104,35 @@ func (p *Proc) readLines(r io.Reader, stderr bool, wg *sync.WaitGroup) {
 	for {
 		s, err := br.ReadString('\n')
 		if s != "" {
-			line := Line{Text: CleanLine(s), Stderr: stderr}
-			p.mu.Lock()
-			p.pending = append(p.pending, line)
-			p.mu.Unlock()
+			p.appendLine(s, stderr)
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+func (p *Proc) readChunks(r io.Reader, stderr bool, wg *sync.WaitGroup) {
+	defer wg.Done()
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := r.Read(buf)
+		for s := string(buf[:n]); s != ""; {
+			line, rest, _ := strings.Cut(s, "\n")
+			p.appendLine(line, stderr)
+			s = rest
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (p *Proc) appendLine(s string, stderr bool) {
+	line := Line{Text: CleanLine(s), Stderr: stderr}
+	p.mu.Lock()
+	p.pending = append(p.pending, line)
+	p.mu.Unlock()
 }
 
 // Take returns the lines since the last call and whether the process is done.

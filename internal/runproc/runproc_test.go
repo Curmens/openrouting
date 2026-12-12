@@ -3,6 +3,7 @@ package runproc
 import (
 	"os/exec"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 )
@@ -47,6 +48,69 @@ func TestStart(t *testing.T) {
 	}
 	if code, err := p.Result(); code != 3 || err != nil {
 		t.Errorf("Result() = %d, %v; want 3, nil", code, err)
+	}
+}
+
+func TestStartInteractive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sh")
+	}
+	p, stdin, err := StartInteractive(exec.Command("/bin/sh", "-c", `printf 'Code: '; read x; echo "got $x"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		p.Stop(0)
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		lines, exited := p.Take()
+		if slices.Contains(lines, Line{Text: "Code: "}) {
+			break
+		}
+		if exited || time.Now().After(deadline) {
+			t.Fatal("child did not emit the prompt before receiving input")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := stdin.Write([]byte("abc\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("child did not finish")
+	}
+	lines, _ := p.Take()
+	if !slices.Contains(lines, Line{Text: "got abc"}) {
+		t.Errorf("Take() = %v; want a line with %q", lines, "got abc")
+	}
+	if code, err := p.Result(); code != 0 || err != nil {
+		t.Errorf("Result() = %d, %v; want 0, nil", code, err)
+	}
+}
+
+func TestStartInteractiveEOF(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sh")
+	}
+	p, stdin, err := StartInteractive(exec.Command("/bin/sh", "-c", `read x || echo eof`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Stop(0) })
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("child did not finish after stdin closed")
+	}
+	lines, _ := p.Take()
+	if !slices.Contains(lines, Line{Text: "eof"}) {
+		t.Errorf("Take() = %v; want a line with %q", lines, "eof")
 	}
 }
 
