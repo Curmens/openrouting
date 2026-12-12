@@ -57,7 +57,7 @@ func fakeRuns(t *testing.T, d *driver) (briefFile string) {
 func (d *driver) waitRun() {
 	d.t.Helper()
 	select {
-	case <-d.m.run.done:
+	case <-d.m.run.proc.Done():
 	case <-time.After(10 * time.Second):
 		d.t.Fatal("the run did not finish")
 	}
@@ -70,7 +70,7 @@ func (d *driver) waitRun() {
 func (d *driver) output() string {
 	var lines []string
 	for _, l := range d.m.run.lines {
-		lines = append(lines, l.text)
+		lines = append(lines, l.Text)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -193,19 +193,6 @@ func TestRunTabWriteModeAndCancel(t *testing.T) {
 	d.waitRun()
 	if d.m.run.code != 130 || !strings.Contains(d.m.runSummary(), "exit 130, cancelled") {
 		t.Fatalf("cancel: code %d, summary %q\n%s", d.m.run.code, d.m.runSummary(), d.output())
-	}
-}
-
-func TestCleanLine(t *testing.T) {
-	for in, want := range map[string]string{
-		"working\r\x1b[32mok\x1b[0m\n": "ok",
-		"a\tb\r\n":                     "a    b",
-		"\x1b]0;title\x07text":         "text",
-		"bell\x07":                     "bell",
-	} {
-		if got := cleanLine(in); got != want {
-			t.Errorf("cleanLine(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 
