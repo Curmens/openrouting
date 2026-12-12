@@ -1,0 +1,9 @@
+.task
+.wails
+bin
+frontend/dist
+frontend/node_modules
+
+# The root .gitignore drops Python build/ folders; the Wails build assets are source.
+!build/
+/desktop
